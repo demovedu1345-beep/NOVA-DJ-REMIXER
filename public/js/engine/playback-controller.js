@@ -446,8 +446,34 @@
       badge = document.createElement('div');
       badge.id = 'audify-provider-cap-note';
       badge.className = 'audify-cap-pill';
-      badge.textContent = 'YT FOREGROUND';
-      badge.title = caps.backgroundNote || 'Mobile browsers pause YouTube video iframes when minimized.';
+      badge.textContent = 'YT FOREGROUND · BG AUDIO';
+      badge.title = caps.backgroundNote || 'Mobile browsers pause YouTube iframes in background. Tap to try authorized Audius background streams.';
+      badge.style.pointerEvents = 'auto';
+      badge.style.cursor = 'pointer';
+      badge.addEventListener('click', async () => {
+        badge.textContent = 'LOADING BG STREAMS…';
+        try {
+          const res = await fetch('https://discoveryprovider.audius.co/v1/tracks/trending?app_name=AudifyDJ&limit=20');
+          if (!res.ok) throw new Error('Audius unavailable');
+          const json = await res.json();
+          const tracks = (json?.data || []).filter((t) => t?.id && t?.is_streamable !== false).map((t) => ({
+            song_id: `audius-${t.id}`,
+            title: t.title || 'Audius Track',
+            artist: t.user?.name || 'Audius Artist',
+            audioUrl: `https://discoveryprovider.audius.co/v1/tracks/${t.id}/stream?app_name=AudifyDJ`,
+            artworkUrl: t.artwork?.['480x480'] || t.artwork?.['150x150'] || null,
+            entry_sec: 0,
+            duration_sec: Number(t.duration) || 180,
+            play_full: true,
+          }));
+          if (tracks.length) {
+            await controller.loadQueue(tracks, 0);
+            badge.textContent = 'BG AUDIO ACTIVE (AUDIUS)';
+            return;
+          }
+        } catch (_) {}
+        badge.textContent = 'YT FOREGROUND';
+      });
       document.body.appendChild(badge);
     }
     badge.style.display = 'inline-flex';
