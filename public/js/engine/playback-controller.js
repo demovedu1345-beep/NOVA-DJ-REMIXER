@@ -434,7 +434,7 @@
       badge = document.createElement('div');
       badge.id = 'audify-provider-cap-note';
       badge.className = 'audify-cap-pill';
-      badge.textContent = 'YOUTUBE FOREGROUND MODE · KEEP SCREEN ON';
+      badge.textContent = 'YT FOREGROUND';
       badge.title = caps.backgroundNote || 'Mobile browsers pause YouTube video iframes when minimized.';
       document.body.appendChild(badge);
     }
