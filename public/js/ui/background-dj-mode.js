@@ -151,27 +151,28 @@
     style.textContent = `
       #audify-dj-mode-bar {
         position: fixed;
-        top: max(12px, env(safe-area-inset-top));
+        top: max(58px, calc(env(safe-area-inset-top) + 52px));
         left: 12px;
         z-index: 9990;
         display: inline-flex;
         gap: 6px;
         padding: 4px;
         border-radius: 999px;
-        background: rgba(10, 10, 14, 0.86);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(10, 10, 14, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.16);
         backdrop-filter: blur(12px);
         font-family: system-ui, -apple-system, sans-serif;
       }
       .audify-mode-btn {
         border: 0;
         border-radius: 999px;
-        padding: 6px 11px;
+        min-height: 38px;
+        padding: 8px 13px;
         font-size: 11px;
         font-weight: 700;
         letter-spacing: 0.03em;
         cursor: pointer;
-        color: rgba(255, 255, 255, 0.78);
+        color: rgba(255, 255, 255, 0.82);
         background: transparent;
         transition: transform 0.15s ease, background-color 0.15s ease, color 0.15s ease;
       }
@@ -181,7 +182,7 @@
         position: fixed;
         inset: 0;
         z-index: 9995;
-        background: rgba(5, 5, 7, 0.96);
+        background: #050507;
         color: #fff;
         display: none;
         flex-direction: column;
