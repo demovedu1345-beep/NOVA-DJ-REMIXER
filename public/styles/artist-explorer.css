@@ -1392,12 +1392,26 @@ main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-
     padding: 4px 10px;
     border-radius: 9999px;
     border: 1px solid rgba(255, 255, 255, 0.2);
-    background: rgba(5, 5, 7, 0.85);
+    background: rgba(5, 5, 7, 0.9);
     color: rgba(255, 255, 255, 0.72);
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.06em;
     pointer-events: none;
+  }
+
+  /* Mobile GPU Compositor Optimization: replace expensive 28px backdrop-filters with crisp obsidian surfaces */
+  .audify-like-pill,
+  .audify-liked-header-pill,
+  .audify-liked-backdrop,
+  .audify-google-backdrop,
+  #audify-eq-overlay {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .audify-liked-backdrop,
+  .audify-google-backdrop {
+    background: rgba(5, 5, 7, 0.92) !important;
   }
 
   main:not([data-paused]):not(:has(.deck)) {
