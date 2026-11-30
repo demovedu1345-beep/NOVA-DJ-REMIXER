@@ -177,6 +177,16 @@
             player.setVolume?.(100);
           }
           player.playVideo?.();
+          // On iOS/mobile, if OS suspended the YouTube iframe in background, notify user if tap is needed
+          setTimeout(() => {
+            try {
+              if (document.hidden || engine.paused || engine.finished) return;
+              const st = player.getPlayerState?.();
+              if (st === 2 || st === -1 || st === 5) {
+                engine.showMobileUnmuteBanner?.(true);
+              }
+            } catch (_) {}
+          }, 450);
         } catch (_) {}
       }
     }
