@@ -1,0 +1,7 @@
+native/
+node_modules/
+.git/
+backend/
+*.apk
+*.aab
+extracted_naux/
