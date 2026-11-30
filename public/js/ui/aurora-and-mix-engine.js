@@ -1644,7 +1644,7 @@
     // Performance optimization: Aurora is an atmospheric soft-blur ambient gradient.
     // Capping internal WebGL buffer to 360px on phones / 640px on desktop with bilinear GPU filtering
     // yields 100% silky smooth 60fps performance, zero dropped frames, and minimal battery/GPU load.
-    const maxW = (w <= 768) ? 360 : 640;
+    const maxW = (w <= 768) ? 220 : 640;
     const targetW = Math.min(w, maxW);
     const aspect = w / Math.max(1, h);
     canvas.width = Math.max(1, targetW);
@@ -1688,6 +1688,10 @@
     console.log('[Audify Aurora] WebGL context restored.');
   });
 
+  let lastWebglMobileDraw = 0;
+  const auroraReducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let auroraRenderedOnce = false;
+
   function render(now) {
     requestAnimationFrame(render);
     if (!canvas.isConnected) ensureCanvasAttached();
@@ -1696,6 +1700,11 @@
       lastTime = now;
       return;
     }
+    if (auroraReducedMotion && auroraRenderedOnce) return;
+    const isMobileViewport = window.innerWidth <= 768;
+    if (isMobileViewport && (now - lastWebglMobileDraw) < 50) return;
+    lastWebglMobileDraw = now;
+    auroraRenderedOnce = true;
 
     const dt = clamp((now - lastTime) / 1000 || 0, 0, 0.05);
     lastTime = now;
