@@ -753,27 +753,8 @@
   window.__audify_open_eq_modal = openEqModal;
   window.__audify_close_eq_modal = closeEqModal;
 
-  // Single unified document-level event delegation (capture phase)
-  document.addEventListener('touchend', (e) => {
-    const btn = e.target.closest('#audify-eq-btn');
-    if (btn) {
-      lastTouchTime = Date.now();
-      if (e.cancelable) e.preventDefault();
-      e.stopPropagation();
-      toggleEqModal();
-    }
-  }, { passive: false, capture: true });
-
+  // Single unified document-level click delegation (no blocking passive:false touchend on document)
   document.addEventListener('click', (e) => {
-    if (Date.now() - lastTouchTime < 500) {
-      // Suppress phantom click following touchend on mobile
-      const btn = e.target.closest('#audify-eq-btn');
-      if (btn) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-      return;
-    }
     const btn = e.target.closest('#audify-eq-btn');
     if (btn) {
       e.preventDefault();

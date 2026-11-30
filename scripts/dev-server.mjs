@@ -14,6 +14,7 @@ const MIME = {
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -28,7 +29,14 @@ const server = http.createServer(async (req, res) => {
     const pathname = decodeURIComponent(reqUrl.pathname);
 
     if (pathname.startsWith('/api/')) {
-      const slug = pathname.replace(/^\/api\//, '').replace(/\/+$/, '').replace(/\.js$/, '');
+      let slug = pathname.replace(/^\/api\//, '').replace(/\/+$/, '').replace(/\.js$/, '');
+      if (slug === 'events') slug = 'health';
+      else if (slug === 'likes') { slug = 'sets'; reqUrl.searchParams.set('kind', 'likes'); }
+      else if (slug === 'logout' || slug.startsWith('auth/')) {
+        const act = slug === 'logout' ? 'logout' : slug.replace('auth/', '');
+        slug = 'me';
+        reqUrl.searchParams.set('action', act);
+      }
       if (!slug || slug.startsWith('_') || slug.includes('..')) {
         res.statusCode = 404;
         res.end(JSON.stringify({ error: 'Not found' }));

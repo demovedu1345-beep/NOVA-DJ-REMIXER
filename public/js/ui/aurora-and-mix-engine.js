@@ -1365,20 +1365,15 @@
       const iframes = document.querySelectorAll(
         'iframe[id^="naux-deck"], .naux-players iframe, iframe[src*="youtube.com"]'
       );
-      iframes.forEach(iframe => {
+      // 3. Only call YT Player API on ready, live decks (raw postMessage to unready iframes crashes www-widgetapi.js)
+      if (liveDeck?.player && liveDeck.status === 'live' && typeof liveDeck.player.unMute === 'function') {
         try {
-          if (iframe && iframe.contentWindow) {
-            iframe.contentWindow.postMessage(
-              JSON.stringify({ event: 'command', func: 'unMute', args: [] }),
-              '*'
-            );
-            iframe.contentWindow.postMessage(
-              JSON.stringify({ event: 'command', func: 'setVolume', args: [100] }),
-              '*'
-            );
+          if (!liveDeck.awaitingUnmuteGesture) {
+            liveDeck.player.unMute();
+            liveDeck.player.setVolume(100);
           }
         } catch (_) {}
-      });
+      }
 
       // 4. Any HTMLMediaElements (audio/video)
       const mediaEls = document.querySelectorAll('audio, video');
@@ -1393,7 +1388,7 @@
     }
   }
 
-  function launchMobileVolumeGuard(durationMs = 3000, intervalMs = 50) {
+  function launchMobileVolumeGuard(durationMs = 1000, intervalMs = 250) {
     enforceMobileMaxVolume();
 
     if (mobileVolumeGuardTimer) {
@@ -1403,11 +1398,11 @@
 
     const startTime = performance.now();
     mobileVolumeGuardTimer = setInterval(() => {
+      if (document.hidden) return;
       enforceMobileMaxVolume();
       if (performance.now() - startTime >= durationMs) {
         clearInterval(mobileVolumeGuardTimer);
         mobileVolumeGuardTimer = null;
-        enforceMobileMaxVolume();
       }
     }, intervalMs);
   }
@@ -2661,8 +2656,18 @@
   }
   window.addEventListener('resize', updateMiniCanvasDimensions, { passive: true });
 
-  function renderMiniSpectrum() {
+  let miniGrad = null;
+  let miniGradH = 0;
+  let miniLastFrameTime = 0;
+  const prefersReducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const isCoarseMobile = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+
+  function renderMiniSpectrum(nowTs) {
     requestAnimationFrame(renderMiniSpectrum);
+    if (document.hidden || prefersReducedMotion) return;
+    if (isCoarseMobile && nowTs && (nowTs - miniLastFrameTime) < 32) return;
+    miniLastFrameTime = nowTs || performance.now();
+
     if (!miniCanvasEl || !miniCanvasEl.isConnected) {
       miniCanvasEl = document.getElementById('audify-mini-spectrum-canvas');
       if (miniCanvasEl) updateMiniCanvasDimensions();
@@ -2685,11 +2690,15 @@
     const spacing = Math.max(1, Math.floor(1.2 * dpr));
     const barWidth = Math.max(1, Math.floor((w - (numBars - 1) * spacing) / numBars));
 
-    // Gradient: Neon Acid Lime -> Electric Cyan -> Hot Magenta
-    const grad = ctx.createLinearGradient(0, h, 0, 0);
-    grad.addColorStop(0.0, '#D4FF00');
-    grad.addColorStop(0.55, '#00F0FF');
-    grad.addColorStop(1.0, '#FF007F');
+    // Cache gradient instead of allocating 60x/sec
+    if (!miniGrad || miniGradH !== h) {
+      miniGrad = ctx.createLinearGradient(0, h, 0, 0);
+      miniGrad.addColorStop(0.0, '#D4FF00');
+      miniGrad.addColorStop(0.55, '#00F0FF');
+      miniGrad.addColorStop(1.0, '#FF007F');
+      miniGradH = h;
+    }
+    const grad = miniGrad;
 
     for (let i = 0; i < numBars; i++) {
       let raw = (spectrum && spectrum[i] !== undefined) ? spectrum[i] : 0;

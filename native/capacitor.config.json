@@ -1,0 +1,18 @@
+{
+  "appId": "party.audify.dj",
+  "appName": "Audify",
+  "webDir": "../public",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "iosScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#050507"
+  },
+  "ios": {
+    "backgroundColor": "#050507",
+    "contentInset": "automatic"
+  }
+}
