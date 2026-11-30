@@ -288,6 +288,7 @@
 
     detectProviderForTrack(track) {
       if (track && typeof track.audioUrl === 'string' && /^(https?:\/\/|\/|\.\/)/i.test(track.audioUrl)) {
+        if (window.__audifyNativeBridge?.isAvailable?.()) return 'native-audio';
         return 'html-audio';
       }
       return 'youtube-iframe';
@@ -303,7 +304,13 @@
           return;
         }
         const provider = this.detectProviderForTrack(track);
-        if (provider === 'html-audio') {
+        if (provider === 'native-audio') {
+          this.ytProvider.pause();
+          this.htmlProvider.stop();
+          this.activeProviderId = 'native-audio';
+          this.setState(STATES.LOADING);
+          await window.__audifyNativeBridge.sendQueue(this.queue, this.queueIndex, true);
+        } else if (provider === 'html-audio') {
           this.ytProvider.pause();
           this.activeProviderId = 'html-audio';
           this.setState(STATES.LOADING);
@@ -320,11 +327,13 @@
     }
 
     play() {
+      if (this.activeProviderId === 'native-audio') return window.__audifyNativeBridge?.play();
       if (this.activeProviderId === 'html-audio') return this.htmlProvider.play();
       return this.ytProvider.play();
     }
 
     pause() {
+      if (this.activeProviderId === 'native-audio') return window.__audifyNativeBridge?.pause();
       if (this.activeProviderId === 'html-audio') return this.htmlProvider.pause();
       return this.ytProvider.pause();
     }
@@ -334,11 +343,13 @@
     }
 
     seek(sec) {
+      if (this.activeProviderId === 'native-audio') return window.__audifyNativeBridge?.seek(sec);
       if (this.activeProviderId === 'html-audio') return this.htmlProvider.seek(sec);
       return this.ytProvider.seek(sec);
     }
 
     next() {
+      if (this.activeProviderId === 'native-audio') return window.__audifyNativeBridge?.next();
       if (this.activeProviderId === 'html-audio') {
         if (!this.queue.length) return;
         if (this.repeat === 'one') return this.loadQueue(this.queue, this.queueIndex);
@@ -355,6 +366,7 @@
     }
 
     previous() {
+      if (this.activeProviderId === 'native-audio') return window.__audifyNativeBridge?.previous();
       if (this.activeProviderId === 'html-audio') {
         if ((this.htmlProvider.audio?.currentTime || 0) > 4) {
           return this.seek(0);

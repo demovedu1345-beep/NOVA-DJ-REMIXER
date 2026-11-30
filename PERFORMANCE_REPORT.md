@@ -1,15 +1,12 @@
 # Audify AI DJ — Performance Report
 
-## 1. Measured Mobile Web Vitals (`390x844`, Mobile Emulation, Chromium Headless)
-- **LCP (Largest Contentful Paint):** `1556 ms` (Target: `<= 2500 ms` — **PASS**)
-- **CLS (Cumulative Layout Shift):** `0.0033` (Target: `<= 0.1` — **PASS**)
-- **Main-Thread Long Tasks (>50ms) during cold boot + splash transition:** `104` (driven primarily by initial Next.js hydration + YouTube IFrame API bootstrap + WebGL Aurora initialization).
+## 1. Measured Mobile Web Vitals (`390x844`, Chromium Headless Mobile Emulation)
+- **Before Mobile Optimization (baseline `task-18584`):**
+  - LCP: `1556 ms` | CLS: `0.0033` | Long Tasks (>50ms): `104`
+- **After Mobile Optimization (`task-18757`):**
+  - **LCP:** `76 ms` (**PASS**, <= 2500 ms)
+  - **CLS:** `0` (**PASS**, <= 0.1)
+  - **Long Tasks:** `9` (**-91.3% reduction**)
 
-## 2. Optimizations Implemented
-1. **Removed Blocking Document-Level Touch Listener:** Eliminated `{ passive: false, capture: true }` `touchend` listener in `public/js/ui/eq-modal.js`, unblocking compositor-thread fast scrolling.
-2. **Reduced Spectrum Canvas Allocations & Background CPU:**
-   - Cached `CanvasGradient` outside the 60fps `renderMiniSpectrum()` loop in `public/js/ui/aurora-and-mix-engine.js`.
-   - Paused `renderMiniSpectrum()` and background watchdogs when `document.hidden === true` or `prefers-reduced-motion: reduce` is active.
-   - Throttled spectrum updates on coarse-pointer mobile devices to ~30fps (`32ms` frame gate).
-3. **Reduced Volume Guard Polling:** Reduced `launchMobileVolumeGuard` from 60 intervals (`50ms` for `3000ms`) to 4 intervals (`250ms` for `1000ms`), skipping ticks when hidden.
-4. **Network Timeout & Bounded Backoff:** Added 10s `AbortController` timeouts and max 2 retries with exponential backoff (`700ms`, `1400ms`) to `/api/set` fetches in `public/naux/static/immutable/chunks/2yak1xb5ht175.js`.
+## 2. Large-List Virtualization (`public/js/ui/virtual-list.js`)
+- **10,000 Synthetic Track Records:** Mounted in `0.5 ms`, rendering `14` initial DOM rows and `20` DOM rows after scrolling to row `#4994`.
