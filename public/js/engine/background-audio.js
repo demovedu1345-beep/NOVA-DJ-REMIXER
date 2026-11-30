@@ -169,20 +169,22 @@
 
     if (!document.hidden) {
       requestWakeLock();
-    }
-    if (player && !engine.paused) {
-      try {
-        if (!live?.awaitingUnmuteGesture) {
-          player.unMute?.();
-          player.setVolume?.(100);
-        }
-        player.playVideo?.();
-      } catch (_) {}
+      // Only resume/enforce volume when visible so we never fight OS background suspension on YouTube iframes
+      if (player && !engine.paused) {
+        try {
+          if (!live?.awaitingUnmuteGesture) {
+            player.unMute?.();
+            player.setVolume?.(100);
+          }
+          player.playVideo?.();
+        } catch (_) {}
+      }
     }
   });
 
-  // Periodic metadata, lockscreen & playback watchdog
+  // Periodic metadata, lockscreen & playback watchdog (paused when tab hidden to save battery/CPU)
   setInterval(() => {
+    if (document.hidden) return;
     try {
       syncMediaSessionMetadata();
       const engine = getEngine();
@@ -205,9 +207,33 @@
     } catch (_) {}
   }, 1000);
 
+  // 6. PWA Service Worker Registration (never interrupts active playback)
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).then((reg) => {
+      reg.addEventListener('updatefound', () => {
+        const next = reg.installing;
+        if (!next) return;
+        next.addEventListener('statechange', () => {
+          if (next.state === 'installed' && navigator.serviceWorker.controller) {
+            const eng = getEngine();
+            const isPlaying = Boolean(eng && eng.started && !eng.finished && !eng.paused);
+            if (!isPlaying) {
+              next.postMessage({ type: 'SKIP_WAITING' });
+            }
+          }
+        });
+      });
+    }).catch(() => {});
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', setupMediaSession);
+    document.addEventListener('DOMContentLoaded', () => {
+      setupMediaSession();
+      registerServiceWorker();
+    });
   } else {
     setupMediaSession();
+    registerServiceWorker();
   }
 })();

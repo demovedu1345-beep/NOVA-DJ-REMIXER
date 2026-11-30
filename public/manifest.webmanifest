@@ -1,0 +1,26 @@
+{
+  "name": "Audify · The aux, handled",
+  "short_name": "Audify",
+  "description": "Tell Audify the room and it plays the set: party songs that drop straight into the hook and mix into the next.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#050507",
+  "theme_color": "#050507",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    {
+      "src": "/icon?dbb33e0bd88ec9f4",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/apple-icon?a64ab5920b136c6e",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
