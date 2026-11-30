@@ -652,17 +652,18 @@
         </div>
       `;
 
+    const useVirtual = state.likes.length >= 45 && Boolean(window.__audifyVirtualList?.mount);
     const listHtml = state.likes.length === 0
       ? `<div class="audify-liked-empty">
            <p class="audify-liked-empty-title">NO LIKED SONGS YET</p>
            <p class="audify-liked-empty-sub">Tap <strong>♡ LIKE</strong> while any track is playing to save it here.</p>
          </div>`
-      : state.likes.map((t) => {
+      : (useVirtual ? '' : state.likes.map((t) => {
           const yt = Array.isArray(t.youtube_ids) && t.youtube_ids[0] ? t.youtube_ids[0] : '';
           const thumb = yt ? `https://i.ytimg.com/vi/${esc(yt)}/hqdefault.jpg` : '';
           const sid = songKeyOf(t);
           return `<div class="audify-liked-item">
-            ${thumb ? `<img src="${thumb}" alt="" class="audify-liked-thumb" loading="lazy" />` : `<div class="audify-liked-thumb"></div>`}
+            ${thumb ? `<img src="${thumb}" alt="" class="audify-liked-thumb" loading="lazy" decoding="async" />` : `<div class="audify-liked-thumb"></div>`}
             <div class="audify-liked-item-info">
               <div class="audify-liked-item-title">${esc(t.title)}</div>
               <div class="audify-liked-item-artist">${esc(t.artist)}</div>
@@ -670,7 +671,7 @@
             <button type="button" class="audify-liked-btn-play-one" data-play-id="${esc(sid)}" title="Play this song">▶</button>
             <button type="button" class="audify-liked-btn-remove" data-remove-id="${esc(sid)}" title="Remove">✕</button>
           </div>`;
-        }).join('');
+        }).join(''));
 
     modal.innerHTML = `
       <div class="audify-liked-dialog" role="dialog" aria-modal="true" aria-label="Liked Songs">
@@ -689,6 +690,31 @@
         </div>
         <div class="audify-liked-list naux-scroll">${listHtml}</div>
       </div>`;
+
+    if (useVirtual) {
+      const listEl = modal.querySelector('.audify-liked-list');
+      window.__audifyVirtualList.mount(listEl, state.likes, {
+        rowHeight: 68,
+        overscan: 8,
+        renderRow: (t) => {
+          const row = document.createElement('div');
+          row.className = 'audify-liked-item';
+          const yt = Array.isArray(t.youtube_ids) && t.youtube_ids[0] ? t.youtube_ids[0] : '';
+          const thumb = yt ? `https://i.ytimg.com/vi/${esc(yt)}/hqdefault.jpg` : '';
+          const sid = songKeyOf(t);
+          row.innerHTML = `
+            ${thumb ? `<img src="${thumb}" alt="" class="audify-liked-thumb" loading="lazy" decoding="async" />` : `<div class="audify-liked-thumb"></div>`}
+            <div class="audify-liked-item-info">
+              <div class="audify-liked-item-title">${esc(t.title)}</div>
+              <div class="audify-liked-item-artist">${esc(t.artist)}</div>
+            </div>
+            <button type="button" class="audify-liked-btn-play-one" data-play-id="${esc(sid)}" title="Play this song">▶</button>
+            <button type="button" class="audify-liked-btn-remove" data-remove-id="${esc(sid)}" title="Remove">✕</button>
+          `;
+          return row;
+        },
+      });
+    }
 
     if (!existing) {
       modal.addEventListener('click', (e) => {

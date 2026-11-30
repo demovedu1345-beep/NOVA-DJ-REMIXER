@@ -31,3 +31,6 @@ if (unit.status !== 0) process.exit(unit.status ?? 1);
 
 const ytUnit = spawnSync(process.execPath, [path.join(root, 'scripts/test-youtube-integration.mjs')], { stdio: 'inherit' });
 if (ytUnit.status !== 0) process.exit(ytUnit.status ?? 1);
+
+const pcUnit = spawnSync(process.execPath, [path.join(root, 'scripts/test-playback-controller.mjs')], { stdio: 'inherit' });
+if (pcUnit.status !== 0) process.exit(pcUnit.status ?? 1);
