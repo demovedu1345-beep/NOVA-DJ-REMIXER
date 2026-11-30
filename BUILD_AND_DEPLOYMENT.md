@@ -7,19 +7,31 @@ npm run build
 npx vercel --prod --yes
 ```
 
-## 2. Native iOS & Android (Capacitor 6)
-Isolated inside `native/` so Vercel web builds remain unaffected.
+## 2. Android Native Build (Windows / macOS / Linux)
+Requires JDK 17+, Android SDK 34 (`platforms;android-34`, `build-tools;34.0.0`, `platform-tools`), and Gradle 8.2.1.
 ```bash
 cd native
 npm install
-npx cap add android   # requires Android Studio + SDK 34+
-npx cap add ios       # requires macOS + Xcode 15+
-npx cap sync
+npx cap sync android
+cd android
+.\gradlew.bat assembleDebug --no-daemon
 ```
-- Copy `native/ios/App/App/AudifyAudioPlugin.swift` and merge `native/ios/Info.plist.snippet.xml` into `Info.plist`.
-- Copy `native/android/app/src/main/java/party/audify/dj/AudifyAudioPlugin.kt` and merge `native/android/AndroidManifest.snippet.xml` into `AndroidManifest.xml`.
+- **Generated Debug APK:** `native/android/app/build/outputs/apk/debug/app-debug.apk`
+- **Install on Physical Device:** `adb install -r native/android/app/build/outputs/apk/debug/app-debug.apk`
 
-## 3. Rollback
+## 3. iOS Native Build (macOS + Xcode 15+ Required)
+Capacitor project (`native/ios/App/App.xcworkspace`), `AudifyAudioPlugin.swift`, `App.xcodeproj/project.pbxproj`, and `Info.plist` (`UIBackgroundModes -> audio`) are pre-configured.
 ```bash
-git checkout main
+cd native
+npm install
+npx cap sync ios
+cd ios/App
+pod install
+open App.xcworkspace
+```
+In Xcode: select your Apple Developer Team under **Signing & Capabilities**, verify **Background Modes -> Audio, AirPlay, and Picture in Picture** is enabled, and run on a physical iPhone.
+
+## 4. Rollback
+```bash
+git checkout 0c89b97
 ```

@@ -1,5 +1,0 @@
-<!-- Required iOS Info.plist background audio capability for AVAudioSession -->
-<key>UIBackgroundModes</key>
-<array>
-  <string>audio</string>
-</array>

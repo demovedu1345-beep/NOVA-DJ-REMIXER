@@ -171,6 +171,7 @@ const state = {
   selectedSubtypes: [],
 
   // Director Choices & AI Brain Plan
+  djPlaybackMode: 'curated', // 'curated' (5,386 YouTube DJ) | 'background' (Audius Background-Compatible DJ)
   playMode: 'club',
   vibe: 'peak',
   moodEnergy: 75,
@@ -1958,6 +1959,62 @@ function buildMultiLanguagePartySet() {
   return formatted;
 }
 
+async function buildBackgroundCompatiblePartySet() {
+  state.reviewNote = 'Fetching authorized background-ready Audius streams...';
+  try {
+    const res = await fetch('/api/set', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        backgroundOnly: true,
+        mode: 'background',
+        vibe: state.vibe || 'peak',
+        count: 30,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !Array.isArray(data?.cues)) {
+      throw new Error(data?.error || `Background set API returned ${res.status}`);
+    }
+    const valid = data.cues
+      .filter((c) => c && typeof c.audioUrl === 'string' && c.audioUrl.length > 0 && c.capabilities?.background)
+      .map((c, idx) => ({
+        id: c.song_id || `bg-track-${idx + 1}`,
+        song_id: c.song_id || `bg-track-${idx + 1}`,
+        title: c.title || 'Untitled Track',
+        artist: c.artist || 'Audius Artist',
+        artwork: c.artworkUrl || DEFAULT_ARTWORK,
+        artworkUrl: c.artworkUrl || DEFAULT_ARTWORK,
+        audioUrl: c.audioUrl,
+        source: 'audius',
+        provider: 'Audius DSP',
+        mixReady: true,
+        dspReady: true,
+        play_full: true,
+        capabilities: c.capabilities,
+        durationSec: Math.max(30, Number(c.duration_sec) || 210),
+        entrySec: 0,
+        exitSec: Math.max(30, Number(c.duration_sec) || 210),
+        bpm: Number(c.bpm) || 120,
+        energy: Number(c.energy) || 7,
+      }));
+    if (!valid.length) {
+      throw new Error('No authorized background streams available right now. Please try again or switch to Original Curated DJ Mode.');
+    }
+    state.crate = valid;
+    state.sequencedSet = sequenceCrate(valid, { vibe: state.vibe, playMode: state.playMode });
+    state.setPlan = planSetHeuristic(state.sequencedSet, { vibe: state.vibe, playMode: state.playMode });
+    state.reviewNote = `Background-Compatible DJ Mode: ${valid.length} verified Audius Full-DSP tracks loaded.`;
+    return valid;
+  } catch (err) {
+    state.crate = [];
+    state.sequencedSet = [];
+    state.setPlan = null;
+    state.reviewNote = `Background Mode unavailable: ${err?.message || 'Network error'}`;
+    return [];
+  }
+}
+
 function populateVibeTracksToCrate(vibeId, catId) {
   const vId = vibeId || state.activeVibeCard || 'hindi';
   const cats = VIBE_CATEGORIES_MAP[vId] || VIBE_CATEGORIES_MAP['hindi'];
@@ -2093,6 +2150,17 @@ function renderWizard() {
         <div class="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
           <p class="text-xl text-white/60 md:text-2xl">Pick every language the room wants.</p>
           ${renderRequestSongButton()}
+        </div>
+
+        <div class="mt-5 flex flex-wrap gap-3" role="group" aria-label="Playback Mode">
+          <button class="rounded-2xl border-2 px-4 py-2.5 text-left transition active:scale-[0.98] cursor-pointer ${state.djPlaybackMode !== 'background' ? 'border-lime bg-lime text-ink' : 'border-white/20 text-white/80 hover:border-white/50'}" data-dj-mode="curated" aria-pressed="${state.djPlaybackMode !== 'background'}">
+            <div class="font-display text-lg uppercase leading-none">Original Curated DJ Mode</div>
+            <div class="mt-1 text-xs ${state.djPlaybackMode !== 'background' ? 'text-ink/75' : 'text-white/55'}">5,386 curated songs · YouTube Foreground</div>
+          </button>
+          <button class="rounded-2xl border-2 px-4 py-2.5 text-left transition active:scale-[0.98] cursor-pointer ${state.djPlaybackMode === 'background' ? 'border-lime bg-lime text-ink' : 'border-white/20 text-white/80 hover:border-white/50'}" data-dj-mode="background" aria-pressed="${state.djPlaybackMode === 'background'}">
+            <div class="font-display text-lg uppercase leading-none">Background-Compatible DJ Mode</div>
+            <div class="mt-1 text-xs ${state.djPlaybackMode === 'background' ? 'text-ink/75' : 'text-white/55'}">Authorized Audius DSP · Lock-Screen &amp; Background Ready</div>
+          </button>
         </div>
 
         <div class="grid gap-4 sm:grid-cols-2 md:grid-cols-3 mt-7 md:mt-10">
@@ -3243,6 +3311,14 @@ function bindWizardEvents() {
     };
   }
 
+  // Playback Mode switcher (Original Curated DJ Mode vs Background-Compatible DJ Mode)
+  document.querySelectorAll('[data-dj-mode]').forEach((btn) => {
+    btn.onclick = () => {
+      state.djPlaybackMode = btn.dataset.djMode === 'background' ? 'background' : 'curated';
+      render();
+    };
+  });
+
   // Step 0: Language selection (Primary)
   document.querySelectorAll('[data-wizard-lang]').forEach((btn) => {
     btn.onclick = () => {
@@ -3293,15 +3369,21 @@ function bindWizardEvents() {
 
   // Step 3: Crowd size selection -> Building animation -> Tonight's set
   document.querySelectorAll('[data-crowd]').forEach((b) => {
-    b.onclick = () => {
+    b.onclick = async () => {
       state.crowd = b.dataset.crowd;
-      buildMultiLanguagePartySet();
       state.screen = 'building';
       render();
-      setTimeout(() => {
+      if (state.djPlaybackMode === 'background') {
+        await buildBackgroundCompatiblePartySet();
         state.screen = 'review';
         render();
-      }, 1200);
+      } else {
+        buildMultiLanguagePartySet();
+        setTimeout(() => {
+          state.screen = 'review';
+          render();
+        }, 1200);
+      }
     };
   });
 }

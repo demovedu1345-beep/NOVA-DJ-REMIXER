@@ -1,0 +1,357 @@
+// ============================================================================
+// Audify AI DJ — Original Curated vs Background-Compatible DJ Mode UI
+// Preserves all 5,386 curated YouTube DJ sets while offering an explicit,
+// authorized Background-Compatible DJ Mode (Audius Full-DSP + Native Bridge).
+// ============================================================================
+
+(function initBackgroundDjMode() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (window.__audifyBgDjInit) return;
+  window.__audifyBgDjInit = true;
+
+  const state = {
+    mode: 'curated', // 'curated' | 'background'
+    panelOpen: false,
+    loading: false,
+    status: 'Ready — authorized background-capable Audius streams.',
+    vibe: 'peak',
+    query: '',
+    tracks: [],
+    currentIndex: 0,
+    isPlaying: false,
+  };
+
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${r < 10 ? '0' : ''}${r}`;
+  }
+
+  function pauseLegacyYouTube() {
+    try {
+      if (window.__nauxEngine && typeof window.__nauxEngine.pause === 'function') {
+        window.__nauxEngine.pause();
+      }
+      document.querySelectorAll('video, audio').forEach((el) => {
+        if (el.id !== 'audify-html-audio') {
+          try { el.pause(); } catch {}
+        }
+      });
+    } catch {}
+  }
+
+  async function fetchBackgroundSet(vibe = state.vibe) {
+    state.loading = true;
+    state.vibe = vibe;
+    state.status = `Loading authorized ${vibe.toUpperCase()} background DJ set...`;
+    renderPanel();
+    try {
+      const res = await fetch('/api/set', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backgroundOnly: true, mode: 'background', vibe, count: 30 }),
+      });
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data?.cues)) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      const valid = data.cues.filter(
+        (c) => c && typeof c.audioUrl === 'string' && c.audioUrl.length > 0 && c.capabilities?.background
+      );
+      if (!valid.length) {
+        throw new Error('No authorized background streams returned.');
+      }
+      state.tracks = valid.map((c, idx) => ({
+        song_id: c.song_id || `audius-bg-${idx}`,
+        title: c.title || 'Untitled Track',
+        artist: c.artist || 'Audius Artist',
+        audioUrl: c.audioUrl,
+        artworkUrl: c.artworkUrl || null,
+        duration_sec: Math.max(30, Number(c.duration_sec) || 210),
+        entry_sec: 0,
+        exit_sec: Math.max(30, Number(c.duration_sec) || 210),
+        play_full: true,
+        provider: 'audius',
+        capabilities: c.capabilities,
+      }));
+      state.currentIndex = 0;
+      state.status = `${state.tracks.length} background-ready Audius tracks loaded (full-track playback).`;
+    } catch (err) {
+      state.tracks = [];
+      state.status = `Unavailable: ${err?.message || 'Could not load background streams.'}`;
+    } finally {
+      state.loading = false;
+      renderPanel();
+    }
+  }
+
+  async function searchAudiusBackground(query) {
+    const q = String(query || '').trim();
+    if (!q) return fetchBackgroundSet(state.vibe);
+    state.loading = true;
+    state.query = q;
+    state.status = `Searching Audius Full-DSP for "${q}"...`;
+    renderPanel();
+    try {
+      const url = `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=AudifyAIDJ&limit=25`;
+      const res = await fetch(url);
+      const json = await res.json();
+      const rows = Array.isArray(json?.data) ? json.data : [];
+      const valid = rows
+        .filter((t) => t && t.id && t.is_streamable !== false && Number(t.duration) >= 30)
+        .map((t) => ({
+          song_id: `audius-${t.id}`,
+          title: t.title || 'Untitled',
+          artist: t.user?.name || t.user?.handle || 'Audius Artist',
+          audioUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(t.id)}/stream?app_name=AudifyAIDJ`,
+          artworkUrl: t.artwork?.['480x480'] || t.artwork?.['150x150'] || null,
+          duration_sec: Number(t.duration) || 210,
+          entry_sec: 0,
+          exit_sec: Number(t.duration) || 210,
+          play_full: true,
+          provider: 'audius',
+          capabilities: { provider: 'audius', foreground: true, background: true, seeking: true, timestampCompatible: true },
+        }));
+      if (!valid.length) {
+        state.status = `No streamable background tracks found for "${q}".`;
+      } else {
+        state.tracks = valid;
+        state.currentIndex = 0;
+        state.status = `Found ${valid.length} authorized background tracks for "${q}".`;
+      }
+    } catch (err) {
+      state.status = `Search error: ${err?.message || 'Network failure'}`;
+    } finally {
+      state.loading = false;
+      renderPanel();
+    }
+  }
+
+  async function playAt(index) {
+    const pc = window.__audifyPlayback;
+    if (!pc || !state.tracks.length) return;
+    pauseLegacyYouTube();
+    const idx = Math.max(0, Math.min(index, state.tracks.length - 1));
+    state.currentIndex = idx;
+    state.isPlaying = true;
+    await pc.loadQueue(state.tracks, idx, true);
+    renderPanel();
+    renderBar();
+  }
+
+  function injectStyles() {
+    if (document.getElementById('audify-bg-dj-style')) return;
+    const style = document.createElement('style');
+    style.id = 'audify-bg-dj-style';
+    style.textContent = `
+      #audify-dj-mode-bar {
+        position: fixed;
+        top: max(12px, env(safe-area-inset-top));
+        left: 12px;
+        z-index: 9990;
+        display: inline-flex;
+        gap: 6px;
+        padding: 4px;
+        border-radius: 999px;
+        background: rgba(10, 10, 14, 0.86);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        backdrop-filter: blur(12px);
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      .audify-mode-btn {
+        border: 0;
+        border-radius: 999px;
+        padding: 6px 11px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        cursor: pointer;
+        color: rgba(255, 255, 255, 0.78);
+        background: transparent;
+        transition: transform 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+      }
+      .audify-mode-btn:active { transform: scale(0.95); }
+      .audify-mode-btn.active { background: #c8ff00; color: #050507; }
+      #audify-bg-dj-panel {
+        position: fixed;
+        inset: 0;
+        z-index: 9995;
+        background: rgba(5, 5, 7, 0.96);
+        color: #fff;
+        display: none;
+        flex-direction: column;
+        padding: max(16px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      #audify-bg-dj-panel.open { display: flex; }
+      .audify-bg-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+      .audify-bg-search { display: flex; gap: 8px; margin-top: 12px; }
+      .audify-bg-search input {
+        flex: 1; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16);
+        border-radius: 12px; padding: 10px 12px; color: #fff; font-size: 14px;
+      }
+      .audify-bg-vibes { display: flex; gap: 6px; overflow-x: auto; margin-top: 10px; padding-bottom: 4px; }
+      .audify-bg-vibe {
+        border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.06); color: #fff;
+        border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer;
+      }
+      .audify-bg-vibe.active { background: #c8ff00; color: #050507; border-color: #c8ff00; }
+      .audify-bg-list { flex: 1; overflow-y: auto; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+      .audify-bg-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.05);
+        border: 1px solid rgba(255,255,255,0.08); cursor: pointer; text-align: left; color: #fff;
+      }
+      .audify-bg-row.active { border-color: #c8ff00; background: rgba(200,255,0,0.12); }
+      .audify-bg-controls {
+        margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.12);
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      }
+      .audify-bg-ctrl-btn {
+        border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.08); color: #fff;
+        border-radius: 12px; padding: 10px 14px; font-weight: 700; cursor: pointer;
+      }
+      .audify-bg-ctrl-btn.primary { background: #c8ff00; color: #050507; border-color: #c8ff00; }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function renderBar() {
+    let bar = document.getElementById('audify-dj-mode-bar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'audify-dj-mode-bar';
+      bar.setAttribute('role', 'group');
+      bar.setAttribute('aria-label', 'DJ Playback Mode');
+      document.body.appendChild(bar);
+    }
+    bar.innerHTML = `
+      <button type="button" class="audify-mode-btn ${state.mode === 'curated' ? 'active' : ''}" data-audify-mode="curated" aria-pressed="${state.mode === 'curated'}">Curated DJ</button>
+      <button type="button" class="audify-mode-btn ${state.mode === 'background' ? 'active' : ''}" data-audify-mode="background" aria-pressed="${state.mode === 'background'}">Background DJ</button>
+    `;
+    bar.querySelectorAll('[data-audify-mode]').forEach((btn) => {
+      btn.onclick = () => {
+        const nextMode = btn.getAttribute('data-audify-mode');
+        state.mode = nextMode;
+        if (nextMode === 'background') {
+          state.panelOpen = true;
+          if (!state.tracks.length) fetchBackgroundSet(state.vibe);
+          else renderPanel();
+        } else {
+          state.panelOpen = false;
+          renderPanel();
+        }
+        renderBar();
+      };
+    });
+  }
+
+  function renderPanel() {
+    let panel = document.getElementById('audify-bg-dj-panel');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'audify-bg-dj-panel';
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-label', 'Background-Compatible DJ Mode');
+      document.body.appendChild(panel);
+    }
+    panel.classList.toggle('open', state.panelOpen);
+    if (!state.panelOpen) return;
+
+    const current = state.tracks[state.currentIndex];
+    const vibes = ['warmup', 'peak', 'afterhours', 'electronic'];
+
+    panel.innerHTML = `
+      <div class="audify-bg-header">
+        <div>
+          <div style="font-size:16px;font-weight:800;color:#c8ff00">BACKGROUND-COMPATIBLE DJ MODE</div>
+          <div style="font-size:12px;color:rgba(255,255,255,0.65)">${esc(state.status)}</div>
+        </div>
+        <button type="button" id="audify-bg-close" class="audify-bg-ctrl-btn">✕ Close</button>
+      </div>
+      <div class="audify-bg-search">
+        <input id="audify-bg-query" type="search" value="${esc(state.query)}" placeholder="Search authorized Audius Full-DSP tracks..." />
+        <button type="button" id="audify-bg-search-btn" class="audify-bg-ctrl-btn primary">Search</button>
+      </div>
+      <div class="audify-bg-vibes">
+        ${vibes.map((v) => `<button type="button" class="audify-bg-vibe ${state.vibe === v ? 'active' : ''}" data-bg-vibe="${v}">${v.toUpperCase()}</button>`).join('')}
+      </div>
+      <div class="audify-bg-list">
+        ${state.loading ? '<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.6)">Loading verified streams...</div>' : ''}
+        ${!state.loading && !state.tracks.length ? '<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.6)">No tracks loaded. Pick a vibe or search above.</div>' : ''}
+        ${state.tracks.map((t, idx) => `
+          <button type="button" class="audify-bg-row ${idx === state.currentIndex ? 'active' : ''}" data-bg-idx="${idx}">
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.title)}</div>
+              <div style="font-size:12px;color:rgba(255,255,255,0.65)">${esc(t.artist)} · ${fmtTime(t.duration_sec)}</div>
+            </div>
+            <span style="font-size:11px;font-weight:700;color:#c8ff00">BG READY</span>
+          </button>
+        `).join('')}
+      </div>
+      <div class="audify-bg-controls">
+        <div style="min-width:0;flex:1">
+          <div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(current ? current.title : 'Select a track')}</div>
+          <div style="font-size:11px;color:rgba(255,255,255,0.6)">${esc(current ? current.artist : 'Audius Full-DSP')}</div>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button type="button" id="audify-bg-prev" class="audify-bg-ctrl-btn">⏮</button>
+          <button type="button" id="audify-bg-toggle" class="audify-bg-ctrl-btn primary">${state.isPlaying ? '⏸' : '▶'}</button>
+          <button type="button" id="audify-bg-next" class="audify-bg-ctrl-btn">⏭</button>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('audify-bg-close').onclick = () => {
+      state.panelOpen = false;
+      renderPanel();
+    };
+    document.getElementById('audify-bg-search-btn').onclick = () => {
+      const val = document.getElementById('audify-bg-query')?.value || '';
+      searchAudiusBackground(val);
+    };
+    document.getElementById('audify-bg-query').onkeydown = (e) => {
+      if (e.key === 'Enter') searchAudiusBackground(e.target.value);
+    };
+    panel.querySelectorAll('[data-bg-vibe]').forEach((b) => {
+      b.onclick = () => fetchBackgroundSet(b.getAttribute('data-bg-vibe'));
+    });
+    panel.querySelectorAll('[data-bg-idx]').forEach((b) => {
+      b.onclick = () => playAt(Number(b.getAttribute('data-bg-idx')));
+    });
+    document.getElementById('audify-bg-prev').onclick = () => playAt(Math.max(0, state.currentIndex - 1));
+    document.getElementById('audify-bg-next').onclick = () => playAt((state.currentIndex + 1) % Math.max(1, state.tracks.length));
+    document.getElementById('audify-bg-toggle').onclick = () => {
+      const pc = window.__audifyPlayback;
+      if (!pc) return;
+      if (state.isPlaying) {
+        pc.pause();
+        state.isPlaying = false;
+      } else if (pc.queue?.length) {
+        pc.play();
+        state.isPlaying = true;
+      } else if (state.tracks.length) {
+        playAt(state.currentIndex);
+      }
+      renderPanel();
+    };
+  }
+
+  function boot() {
+    injectStyles();
+    renderBar();
+    renderPanel();
+    window.__audifyBgDj = { state, fetchBackgroundSet, searchAudiusBackground, playAt };
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();

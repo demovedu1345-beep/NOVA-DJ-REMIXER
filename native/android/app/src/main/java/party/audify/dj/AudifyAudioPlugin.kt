@@ -1,65 +1,74 @@
 package party.audify.dj
 
-import android.content.Context
-import android.media.AudioManager
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
+import android.content.ComponentName
+import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.google.common.util.concurrent.ListenableFuture
 
 @CapacitorPlugin(name = "AudifyAudio")
 class AudifyAudioPlugin : Plugin() {
-    private var exoPlayer: ExoPlayer? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var controller: MediaController? = null
     private var queueRevision: Int = 0
     private var userPaused: Boolean = false
 
     override fun load() {
-        bridge.activity?.runOnUiThread {
-            ensurePlayer()
-        }
+        connectToService {}
     }
 
-    private fun ensurePlayer(): ExoPlayer {
-        exoPlayer?.let { return it }
-        val audioAttrs = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
+    private fun connectToService(onReady: (MediaController) -> Unit) {
+        controller?.let {
+            onReady(it)
+            return
+        }
+        val act = bridge.activity ?: return
+        act.runOnUiThread {
+            if (controllerFuture == null) {
+                val token = SessionToken(context, ComponentName(context, AudifyMediaSessionService::class.java))
+                controllerFuture = MediaController.Builder(context, token).buildAsync()
+            }
+            controllerFuture?.addListener({
+                try {
+                    val mc = controllerFuture?.get() ?: return@addListener
+                    if (controller == null) {
+                        controller = mc
+                        mc.addListener(object : Player.Listener {
+                            override fun onPlaybackStateChanged(playbackState: Int) {
+                                val label = when (playbackState) {
+                                    Player.STATE_BUFFERING -> "BUFFERING"
+                                    Player.STATE_READY -> if (mc.playWhenReady) "PLAYING" else "READY"
+                                    Player.STATE_ENDED -> "ENDED"
+                                    else -> "IDLE"
+                                }
+                                emitState(label)
+                            }
 
-        val player = ExoPlayer.Builder(context)
-            .setAudioAttributes(audioAttrs, true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
+                            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                                if (isPlaying) emitState("PLAYING")
+                                else if (userPaused) emitState("PAUSED")
+                            }
 
-        player.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                val label = when (playbackState) {
-                    Player.STATE_BUFFERING -> "BUFFERING"
-                    Player.STATE_READY -> if (player.playWhenReady) "PLAYING" else "READY"
-                    Player.STATE_ENDED -> "ENDED"
-                    else -> "IDLE"
+                            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                                emitState(if (mc.isPlaying) "PLAYING" else "READY")
+                            }
+                        })
+                    }
+                    onReady(mc)
+                } catch (e: Exception) {
+                    notifyListeners("audioError", JSObject().put("message", e.message ?: "MediaController error"))
                 }
-                emitState(label)
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) emitState("PLAYING")
-                else if (userPaused) emitState("PAUSED")
-            }
-
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                emitState(if (player.isPlaying) "PLAYING" else "READY")
-            }
-        })
-        exoPlayer = player
-        return player
+            }, ContextCompat.getMainExecutor(context))
+        }
     }
 
     @PluginMethod
@@ -81,19 +90,22 @@ class AudifyAudioPlugin : Plugin() {
             val songId = obj.optString("song_id", "track-$i")
             val title = obj.optString("title", "Audify Track")
             val artist = obj.optString("artist", "Audify DJ")
+            val artworkUrl = obj.optString("artworkUrl", "")
             val startMs = (obj.optDouble("entry_sec", 0.0).coerceAtLeast(0.0) * 1000).toLong()
             val exitSec = obj.optDouble("exit_sec", -1.0)
             val playFull = obj.optBoolean("play_full", false)
 
+            val metaBuilder = MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(artist)
+            if (artworkUrl.isNotEmpty()) {
+                metaBuilder.setArtworkUri(Uri.parse(artworkUrl))
+            }
+
             val builder = MediaItem.Builder()
                 .setMediaId(songId)
                 .setUri(url)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(title)
-                        .setArtist(artist)
-                        .build()
-                )
+                .setMediaMetadata(metaBuilder.build())
 
             if (!playFull && exitSec > 0 && (exitSec * 1000).toLong() > startMs) {
                 builder.setClippingConfiguration(
@@ -114,11 +126,10 @@ class AudifyAudioPlugin : Plugin() {
 
         queueRevision = rev
         userPaused = !autoplay
-        bridge.activity?.runOnUiThread {
-            val p = ensurePlayer()
-            p.setMediaItems(items, startIdx.coerceIn(0, (items.size - 1).coerceAtLeast(0)), 0L)
-            p.prepare()
-            p.playWhenReady = autoplay
+        connectToService { mc ->
+            mc.setMediaItems(items, startIdx.coerceIn(0, (items.size - 1).coerceAtLeast(0)), 0L)
+            mc.prepare()
+            mc.playWhenReady = autoplay
             call.resolve(JSObject().put("loaded", items.size).put("revision", queueRevision))
         }
     }
@@ -126,8 +137,8 @@ class AudifyAudioPlugin : Plugin() {
     @PluginMethod
     fun play(call: PluginCall) {
         userPaused = false
-        bridge.activity?.runOnUiThread {
-            ensurePlayer().play()
+        connectToService { mc ->
+            mc.play()
             call.resolve(JSObject().put("state", "PLAYING"))
         }
     }
@@ -135,8 +146,8 @@ class AudifyAudioPlugin : Plugin() {
     @PluginMethod
     fun pause(call: PluginCall) {
         userPaused = true
-        bridge.activity?.runOnUiThread {
-            ensurePlayer().pause()
+        connectToService { mc ->
+            mc.pause()
             call.resolve(JSObject().put("state", "PAUSED"))
         }
     }
@@ -144,59 +155,57 @@ class AudifyAudioPlugin : Plugin() {
     @PluginMethod
     fun seek(call: PluginCall) {
         val sec = call.getDouble("seconds") ?: 0.0
-        bridge.activity?.runOnUiThread {
-            ensurePlayer().seekTo((sec.coerceAtLeast(0.0) * 1000).toLong())
+        connectToService { mc ->
+            mc.seekTo((sec.coerceAtLeast(0.0) * 1000).toLong())
             call.resolve(JSObject().put("seconds", sec))
         }
     }
 
     @PluginMethod
     fun next(call: PluginCall) {
-        bridge.activity?.runOnUiThread {
-            val p = ensurePlayer()
-            if (p.hasNextMediaItem()) p.seekToNextMediaItem()
-            call.resolve(JSObject().put("index", p.currentMediaItemIndex))
+        connectToService { mc ->
+            if (mc.hasNextMediaItem()) mc.seekToNextMediaItem()
+            call.resolve(JSObject().put("index", mc.currentMediaItemIndex))
         }
     }
 
     @PluginMethod
     fun previous(call: PluginCall) {
-        bridge.activity?.runOnUiThread {
-            val p = ensurePlayer()
-            if (p.currentPosition > 4000L || !p.hasPreviousMediaItem()) p.seekTo(0L)
-            else p.seekToPreviousMediaItem()
-            call.resolve(JSObject().put("index", p.currentMediaItemIndex))
+        connectToService { mc ->
+            if (mc.currentPosition > 4000L || !mc.hasPreviousMediaItem()) mc.seekTo(0L)
+            else mc.seekToPreviousMediaItem()
+            call.resolve(JSObject().put("index", mc.currentMediaItemIndex))
         }
     }
 
     @PluginMethod
     fun getState(call: PluginCall) {
-        bridge.activity?.runOnUiThread {
-            val p = ensurePlayer()
-            val st = if (p.isPlaying) "PLAYING" else if (userPaused) "PAUSED" else "IDLE"
+        connectToService { mc ->
+            val st = if (mc.isPlaying) "PLAYING" else if (userPaused) "PAUSED" else "IDLE"
             call.resolve(
                 JSObject()
                     .put("state", st)
-                    .put("index", p.currentMediaItemIndex)
+                    .put("index", mc.currentMediaItemIndex)
                     .put("revision", queueRevision)
-                    .put("songId", p.currentMediaItem?.mediaId ?: "")
-                    .put("position", p.currentPosition / 1000.0)
+                    .put("songId", mc.currentMediaItem?.mediaId ?: "")
+                    .put("position", mc.currentPosition / 1000.0)
             )
         }
     }
 
     private fun emitState(state: String) {
-        val p = exoPlayer ?: return
+        val mc = controller ?: return
         val data = JSObject()
             .put("state", state)
-            .put("index", p.currentMediaItemIndex)
+            .put("index", mc.currentMediaItemIndex)
             .put("revision", queueRevision)
-            .put("songId", p.currentMediaItem?.mediaId ?: "")
+            .put("songId", mc.currentMediaItem?.mediaId ?: "")
         notifyListeners("playbackState", data)
     }
 
     override fun handleOnDestroy() {
-        exoPlayer?.release()
-        exoPlayer = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        controller = null
     }
 }

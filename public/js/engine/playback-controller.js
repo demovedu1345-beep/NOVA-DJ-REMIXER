@@ -203,22 +203,22 @@
 
     play() {
       const eng = this.engine();
-      if (eng?.resume) eng.resume();
+      try { if (eng?.resume) eng.resume(); } catch (_) {}
     }
 
     pause() {
       const eng = this.engine();
-      if (eng?.pause) eng.pause();
+      try { if (eng?.pause) eng.pause(); } catch (_) {}
     }
 
     seek(sec) {
       const eng = this.engine();
-      if (eng?.seek) eng.seek(sec);
+      try { if (eng?.seek) eng.seek(sec); } catch (_) {}
     }
 
     skip() {
       const eng = this.engine();
-      if (eng?.skip) eng.skip();
+      try { if (eng?.skip) eng.skip(); } catch (_) {}
     }
 
     setVolume(v01) {
@@ -438,19 +438,21 @@
       return;
     }
     const caps = controller.getCapabilities();
-    if (caps.backgroundPlayback) {
-      if (badge) badge.style.display = 'none';
-      return;
-    }
     if (!badge) {
       badge = document.createElement('div');
       badge.id = 'audify-provider-cap-note';
       badge.className = 'audify-cap-pill';
-      badge.textContent = 'FOREGROUND ONLY (YOUTUBE)';
-      badge.title = caps.backgroundNote || 'YouTube tracks play in foreground only on mobile browsers.';
       document.body.appendChild(badge);
     }
-    badge.style.display = 'inline-flex';
+    if (caps.backgroundPlayback) {
+      badge.textContent = 'BACKGROUND AUDIO READY';
+      badge.title = caps.backgroundNote || 'Authorized background & lock-screen audio active.';
+      badge.style.display = 'inline-flex';
+    } else {
+      badge.textContent = 'FOREGROUND ONLY (YOUTUBE)';
+      badge.title = caps.backgroundNote || 'YouTube tracks play in foreground only on mobile browsers.';
+      badge.style.display = 'inline-flex';
+    }
   }
 
   setInterval(() => {
