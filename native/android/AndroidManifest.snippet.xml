@@ -1,4 +1,4 @@
-<!-- Required Android Manifest permissions & Media3 MediaSessionService for 60-minute background playback -->
+<!-- Required Android Manifest permissions & Media3 MediaSessionService for background playback -->
 <uses-permission android:name="android.permission.INTERNET" />
 <uses-permission android:name="android.permission.WAKE_LOCK" />
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -6,7 +6,7 @@
 
 <application>
   <service
-    android:name="com.getcapacitor.community.audio.AudioService"
+    android:name="party.audify.dj.AudifyMediaSessionService"
     android:exported="true"
     android:foregroundServiceType="mediaPlayback">
     <intent-filter>

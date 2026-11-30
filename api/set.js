@@ -1,6 +1,7 @@
 import { handlePreflight, readJsonBody, sendJson } from './_lib/http.js';
 import { CURATED_CATEGORIES_DB } from './_lib/curated-songs-db.js';
 import { ARTISTS_DB, getArtistProfile } from './_lib/artists-db.js';
+import { fetchAuthorizedBackgroundSet, resolveTrackCapabilities } from './_lib/capability-resolver.js';
 
 function computeMasterCounts() {
   const counts = {
@@ -186,6 +187,7 @@ function toCue(s, cat, idx = 0, energy = 'peak', langOverride = null, subtypeOve
     tags: [],
     style: 'party',
     unsure: false,
+    capabilities: resolveTrackCapabilities(s),
     heat: s.heat || Array.from({ length: 100 }, (_, i) => +(0.5 + 0.4 * Math.sin(i / 10)).toFixed(3))
   };
 }
@@ -491,6 +493,17 @@ export default async function handler(req, res) {
     try {
       body = await readJsonBody(req);
     } catch {}
+
+    if (body?.backgroundOnly === true || body?.mode === 'background') {
+      const bgCues = await fetchAuthorizedBackgroundSet({ limit: 30, genre: String(body?.genre || '') });
+      return sendJson(res, 200, {
+        cues: bgCues,
+        fillers: [],
+        mode: 'background',
+        note: 'Authorized background-capable Audius streams.',
+        more: null,
+      });
+    }
 
     const localSet = buildSetFromCuratedDb(body);
     return sendJson(res, 200, localSet);
