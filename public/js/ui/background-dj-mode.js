@@ -347,6 +347,23 @@
     injectStyles();
     renderBar();
     renderPanel();
+    if (window.__audifyPlayback?.subscribe) {
+      window.__audifyPlayback.subscribe((evt) => {
+        if (!evt || state.mode !== 'background') return;
+        let dirty = false;
+        if (evt.type === 'trackChange' && typeof evt.index === 'number' && evt.index !== state.currentIndex) {
+          state.currentIndex = evt.index;
+          dirty = true;
+        } else if (evt.type === 'state') {
+          const playing = evt.state === 'PLAYING' || evt.state === 'LOADING' || evt.state === 'BUFFERING';
+          if (playing !== state.isPlaying) {
+            state.isPlaying = playing;
+            dirty = true;
+          }
+        }
+        if (dirty && state.panelOpen) renderPanel();
+      });
+    }
     window.__audifyBgDj = { state, fetchBackgroundSet, searchAudiusBackground, playAt };
   }
 

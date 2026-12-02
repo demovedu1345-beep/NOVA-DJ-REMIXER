@@ -237,6 +237,7 @@
       this.shuffle = false;
       this.volume = 1.0;
       this.activeProviderId = 'youtube-iframe';
+      this.consecutiveErrors = 0;
       this.ytProvider = new YouTubeProvider();
       this.htmlProvider = new HtmlAudioProvider((evt, payload) => this.handleHtmlEvent(evt, payload));
       this._pendingOp = Promise.resolve();
@@ -252,18 +253,22 @@
 
     handleHtmlEvent(evt, payload) {
       if (this.activeProviderId !== 'html-audio') return;
-      if (evt === 'state') this.setState(payload);
-      else if (evt === 'ended') {
+      if (evt === 'state') {
+        if (payload === STATES.PLAYING) this.consecutiveErrors = 0;
+        this.setState(payload);
+      } else if (evt === 'ended') {
+        this.consecutiveErrors = 0;
         this.setState(STATES.ENDED);
         this.next();
       } else if (evt === 'progress') {
         this.syncMediaPosition(payload.currentTime, payload.duration);
         this.emit({ type: 'progress', ...payload });
       } else if (evt === 'error') {
+        this.consecutiveErrors += 1;
         this.setState(STATES.ERROR);
         this.emit({ type: 'error', ...payload });
-        // Recover by advancing if more tracks exist
-        if (this.queueIndex + 1 < this.queue.length) {
+        // Recover by advancing if more tracks exist and error streak is bounded
+        if (this.consecutiveErrors < 5 && this.queueIndex + 1 < this.queue.length) {
           setTimeout(() => this.next(), 1000);
         }
       }
@@ -303,6 +308,7 @@
           this.setState(STATES.IDLE);
           return;
         }
+        this.emit({ type: 'trackChange', index: this.queueIndex, track });
         const provider = this.detectProviderForTrack(track);
         if (provider === 'native-audio') {
           this.ytProvider.pause();

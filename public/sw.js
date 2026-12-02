@@ -1,7 +1,7 @@
 // Audify AI DJ Service Worker — Static App Shell Only
 // Excludes /api/* auth/likes/user data and third-party media streams.
 
-const CACHE_VERSION = 'audify-shell-v1';
+const CACHE_VERSION = 'audify-shell-v2-20261202';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -71,25 +71,22 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static JS/CSS/fonts: stale-while-revalidate
+  // Static JS/CSS/fonts: network-first with cached fallback so fixes deploy immediately
   if (
     url.pathname.startsWith('/js/') ||
     url.pathname.startsWith('/styles/') ||
     url.pathname.startsWith('/naux/static/')
   ) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        const fetchPromise = fetch(req)
-          .then((res) => {
-            if (res && res.ok) {
-              const copy = res.clone();
-              caches.open(CACHE_VERSION).then((c) => c.put(req, copy)).catch(() => {});
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || fetchPromise;
-      })
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_VERSION).then((c) => c.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(req))
     );
   }
 });
