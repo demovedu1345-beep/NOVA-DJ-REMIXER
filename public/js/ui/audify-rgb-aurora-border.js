@@ -1042,9 +1042,11 @@
       /* Responsive Mobile Adjustments */
       @media (max-width: 640px) {
         #audify-songchange-badge {
-          top: 16px !important;
+          top: auto !important;
+          bottom: max(18px, env(safe-area-inset-bottom)) !important;
           padding: 8px 16px 8px 12px !important;
           gap: 10px !important;
+          pointer-events: none !important;
         }
         .audify-badge-title-text {
           font-size: 13px !important;

@@ -15,6 +15,15 @@
     return window.__nauxEngine || window.__novaOrchestrator || null;
   }
 
+  function isExternalAudioActive() {
+    const pid = window.__audifyPlayback?.activeProviderId;
+    return pid === 'html-audio' || pid === 'native-audio';
+  }
+
+  function isMobileUa() {
+    return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  }
+
   // Unlock Audio Session Hook (no competing foreground <audio> element)
   async function unlockAudioSession() {
     if (isUnlocked) return;
@@ -50,6 +59,11 @@
 
     try {
       navigator.mediaSession.setActionHandler('play', () => {
+        if (isExternalAudioActive()) {
+          window.__audifyPlayback.play?.();
+          navigator.mediaSession.playbackState = 'playing';
+          return;
+        }
         const engine = getEngine();
         if (engine && typeof engine.resume === 'function') {
           engine.resume();
@@ -65,6 +79,11 @@
       });
 
       navigator.mediaSession.setActionHandler('pause', () => {
+        if (isExternalAudioActive()) {
+          window.__audifyPlayback.pause?.();
+          navigator.mediaSession.playbackState = 'paused';
+          return;
+        }
         const engine = getEngine();
         if (engine && typeof engine.pause === 'function') {
           engine.pause();
@@ -80,6 +99,10 @@
       });
 
       navigator.mediaSession.setActionHandler('nexttrack', () => {
+        if (isExternalAudioActive()) {
+          window.__audifyPlayback.next?.();
+          return;
+        }
         const engine = getEngine();
         if (engine && typeof engine.skip === 'function') {
           engine.skip();
@@ -90,6 +113,10 @@
       });
 
       navigator.mediaSession.setActionHandler('previoustrack', () => {
+        if (isExternalAudioActive()) {
+          window.__audifyPlayback.previous?.();
+          return;
+        }
         const engine = getEngine();
         if (engine && typeof engine.seekLive === 'function') {
           engine.seekLive(0);
@@ -102,8 +129,12 @@
       });
 
       navigator.mediaSession.setActionHandler('seekto', (details) => {
-        const engine = getEngine();
         const seekTime = details.seekTime;
+        if (isExternalAudioActive()) {
+          if (seekTime !== undefined && seekTime !== null) window.__audifyPlayback.seek?.(seekTime);
+          return;
+        }
+        const engine = getEngine();
         if (seekTime !== undefined && seekTime !== null) {
           if (engine && typeof engine.seekLive === 'function') {
             engine.seekLive(seekTime);
@@ -192,11 +223,12 @@
     }
   });
 
-  // Periodic metadata, lockscreen & playback watchdog (paused when tab hidden to save battery/CPU)
+  // Periodic metadata, lockscreen & playback watchdog (on PC, also guards backgrounded tabs)
   setInterval(() => {
-    if (document.hidden) return;
+    if (isExternalAudioActive()) return;
+    if (document.hidden && isMobileUa()) return;
     try {
-      syncMediaSessionMetadata();
+      if (!document.hidden) syncMediaSessionMetadata();
       const engine = getEngine();
       if (engine && !engine.paused && engine.started && !engine.finished) {
         const live = engine.liveDeck ? engine.liveDeck() : null;
