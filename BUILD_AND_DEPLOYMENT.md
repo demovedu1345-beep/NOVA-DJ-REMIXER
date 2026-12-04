@@ -16,11 +16,11 @@ npx cap sync android
 cd android
 .\gradlew.bat assembleDebug --no-daemon
 ```
-- **Generated Debug APK:** `native/android/app/build/outputs/apk/debug/app-debug.apk`
+- **Generated Debug APK:** `native/android/app/build/outputs/apk/debug/app-debug.apk` (`15,381,464` bytes / `14.67 MB`)
 - **Install on Physical Device:** `adb install -r native/android/app/build/outputs/apk/debug/app-debug.apk`
 
 ## 3. iOS Native Build (macOS + Xcode 15+ Required)
-Capacitor project (`native/ios/App/App.xcworkspace`), `AudifyAudioPlugin.swift`, `App.xcodeproj/project.pbxproj`, and `Info.plist` (`UIBackgroundModes -> audio`) are pre-configured.
+Capacitor project (`native/ios/App/App.xcworkspace`), `AudifyAudioPlugin.swift`, `App.xcodeproj/project.pbxproj`, and `Info.plist` (`UIBackgroundModes -> audio`) are pre-configured. A reusable `macos-15` GitHub Actions workflow template is included at `docs/ci/ios-build.yml` (copy to `.github/workflows/ios-build.yml` via a token with `workflow` scope or GitHub UI).
 ```bash
 cd native
 npm install

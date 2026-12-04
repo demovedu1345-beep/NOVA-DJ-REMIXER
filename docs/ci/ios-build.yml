@@ -1,0 +1,53 @@
+name: iOS Capacitor Build (macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'native/ios/**'
+      - 'native/package.json'
+      - 'native/package-lock.json'
+      - '.github/workflows/ios-build.yml'
+
+jobs:
+  ios-simulator-build:
+    name: Build iOS App (Xcode Simulator)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install native Capacitor dependencies & sync iOS
+        working-directory: native
+        run: |
+          npm ci
+          npx cap sync ios
+
+      - name: Install CocoaPods dependencies
+        working-directory: native/ios/App
+        run: pod install
+
+      - name: Build iOS App with xcodebuild (Simulator, unsigned)
+        working-directory: native/ios/App
+        run: |
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Upload compiled iOS Simulator App artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Audify-iOS-Simulator-App
+          path: native/ios/App/build/Build/Products/Debug-iphonesimulator/App.app
