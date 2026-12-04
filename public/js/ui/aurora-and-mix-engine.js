@@ -1045,32 +1045,46 @@
         100% { opacity: 0; }
       }
 
-      /* Floating Song Change HUD Toast Badge */
+      /* Floating Song Change HUD Toast Badge (bottom-right desktop / bottom-center mobile) */
       #audify-songchange-badge {
         position: fixed !important;
-        top: 24px !important;
-        left: 50% !important;
-        transform: translateX(-50%) translateY(-30px) scale(0.92) !important;
+        top: auto !important;
+        bottom: 20px !important;
+        right: 20px !important;
+        left: auto !important;
+        transform: translateY(20px) scale(0.92) !important;
         z-index: 9999 !important;
         display: flex !important;
         align-items: center !important;
         gap: 12px !important;
         padding: 10px 20px !important;
-        background: rgba(8, 9, 12, 0.92) !important;
-        backdrop-filter: blur(28px) saturate(190%) !important;
-        -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
+        background: rgba(8, 9, 12, 0.94) !important;
+        backdrop-filter: blur(12px) saturate(160%) !important;
+        -webkit-backdrop-filter: blur(12px) saturate(160%) !important;
         border-radius: 9999px !important;
         border: 1.5px solid rgba(255, 255, 255, 0.16) !important;
         box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75), 0 0 24px var(--audify-border-glow), inset 0 1px 1px rgba(255, 255, 255, 0.25) !important;
         pointer-events: none !important;
         opacity: 0 !important;
         transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease !important;
-        max-width: min(520px, calc(100vw - 32px)) !important;
+        max-width: min(460px, calc(100vw - 32px)) !important;
       }
 
       #audify-songchange-badge.audify-badge-show {
         opacity: 1 !important;
-        transform: translateX(-50%) translateY(0) scale(1) !important;
+        transform: translateY(0) scale(1) !important;
+      }
+      @media (max-width: 640px) {
+        #audify-songchange-badge {
+          top: auto !important;
+          bottom: max(14px, env(safe-area-inset-bottom)) !important;
+          left: 50% !important;
+          right: auto !important;
+          transform: translate(-50%, 20px) scale(0.92) !important;
+        }
+        #audify-songchange-badge.audify-badge-show {
+          transform: translate(-50%, 0) scale(1) !important;
+        }
       }
 
       .audify-badge-icon {
@@ -1248,9 +1262,17 @@
   // Helper to trigger full-screen shockwave and flash
   function triggerSongChangeExplosion(pattern, songTitle) {
     ensureBorderAttached();
+    const isActuallyPlaying = Boolean(
+      document.querySelector('main[data-paused], .deck[data-slot="live"]') ||
+      window.__audifyBgDj?.state?.isPlaying
+    );
     const shockwave = document.getElementById('audify-shockwave-ring');
     const flash = document.getElementById('audify-chromatic-flash');
     const badge = document.getElementById('audify-songchange-badge');
+    if (!isActuallyPlaying) {
+      if (badge) badge.classList.remove('audify-badge-show');
+      return;
+    }
 
     if (shockwave) {
       shockwave.classList.remove('audify-shockwave-active');
@@ -1563,8 +1585,13 @@
 
   function checkTitleElement() {
     titleObserverScheduled = false;
+    if (!document.querySelector('main[data-paused], .deck[data-slot="live"]')) {
+      const b = document.getElementById('audify-songchange-badge');
+      if (b) b.classList.remove('audify-badge-show');
+      return;
+    }
     const titleEl = document.querySelector(
-      '.title-land, [data-testid="track-title"], [data-testid="now-playing-title"], .track-title, .now-playing-title, .song-title, main h2, main h1, h2, h1, h3'
+      '.deck[data-slot="live"] h2, [data-testid="track-title"], [data-testid="now-playing-title"], .track-title, .now-playing-title, .song-title'
     );
     if (!titleEl) return;
     const titleText = (titleEl.textContent || '').trim();
@@ -1589,53 +1616,8 @@
     }
   }
 
-  // Set up MutationObserver on document.body
-  try {
-    const titleObserver = new MutationObserver((mutations) => {
-      for (let i = 0; i < mutations.length; i++) {
-        const m = mutations[i];
-        if (m.type === 'characterData') {
-          scheduleTitleCheck();
-          return;
-        }
-        if (m.type === 'childList') {
-          const target = m.target;
-          if (target && target.nodeType === 1) {
-            const el = target;
-            if (el.tagName === 'H1' || el.tagName === 'H2' || el.tagName === 'H3' ||
-                el.classList?.contains('title-land') ||
-                el.classList?.contains('track-title') ||
-                el.getAttribute?.('data-testid')?.includes('title')) {
-              scheduleTitleCheck();
-              return;
-            }
-          }
-          if (m.addedNodes.length > 0) {
-            scheduleTitleCheck();
-            return;
-          }
-        }
-      }
-    });
-
-    const targetNode = document.body || document.documentElement;
-    if (targetNode) {
-      titleObserver.observe(targetNode, {
-        childList: true,
-        subtree: true,
-        characterData: true
-      });
-    } else {
-      document.addEventListener('DOMContentLoaded', () => {
-        titleObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
-      });
-    }
-  } catch (err) {
-    console.warn('[Audify Title Observer] MutationObserver initialization error, using fallback polling:', err);
-  }
-
-  // Throttled fallback interval for off-DOM or iframe updates
-  setInterval(scheduleTitleCheck, 3000);
+  // Lightweight fallback check (avoids continuous body-subtree MutationObserver overhead during timer ticks)
+  setInterval(scheduleTitleCheck, 2000);
 
   // Resize handler
   function resize() {
@@ -2674,14 +2656,15 @@
   function renderMiniSpectrum(nowTs) {
     requestAnimationFrame(renderMiniSpectrum);
     if (document.hidden || prefersReducedMotion) return;
-    if (isCoarseMobile && nowTs && (nowTs - miniLastFrameTime) < 32) return;
+    if (document.querySelector('main[data-paused="true"]')) return;
+    if (isCoarseMobile && nowTs && (nowTs - miniLastFrameTime) < 40) return;
     miniLastFrameTime = nowTs || performance.now();
 
     if (!miniCanvasEl || !miniCanvasEl.isConnected) {
       miniCanvasEl = document.getElementById('audify-mini-spectrum-canvas');
       if (miniCanvasEl) updateMiniCanvasDimensions();
     }
-    if (!miniCanvasEl) return;
+    if (!miniCanvasEl || miniCanvasEl.offsetParent === null) return;
     const ctx = miniCanvasEl.getContext('2d');
     if (!ctx) return;
 

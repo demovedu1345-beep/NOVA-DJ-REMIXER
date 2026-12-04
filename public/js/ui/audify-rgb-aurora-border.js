@@ -853,19 +853,21 @@
       /* ------------------------------------------------------------- */
       #audify-songchange-badge {
         position: fixed !important;
-        top: 24px !important;
-        left: 50% !important;
-        transform: translate(-50%, -36px) scale(0.88) !important;
+        top: auto !important;
+        bottom: 20px !important;
+        right: 20px !important;
+        left: auto !important;
+        transform: translateY(20px) scale(0.92) !important;
         z-index: 9999 !important;
-        pointer-events: auto !important;
+        pointer-events: none !important;
         cursor: default !important;
         display: inline-flex !important;
         align-items: center !important;
         gap: 14px !important;
         padding: 9px 22px 9px 14px !important;
-        background: rgba(7, 8, 12, 0.92) !important;
-        backdrop-filter: blur(32px) saturate(220%) !important;
-        -webkit-backdrop-filter: blur(32px) saturate(220%) !important;
+        background: rgba(7, 8, 12, 0.94) !important;
+        backdrop-filter: blur(12px) saturate(180%) !important;
+        -webkit-backdrop-filter: blur(12px) saturate(180%) !important;
         border-radius: 9999px !important;
         border: 1.5px solid rgba(255, 255, 255, 0.14) !important;
         box-shadow: 0 24px 65px rgba(0, 0, 0, 0.85),
@@ -878,22 +880,24 @@
         will-change: transform, opacity !important;
         transition: transform 0.48s cubic-bezier(0.16, 1, 0.3, 1),
                     opacity 0.32s cubic-bezier(0.16, 1, 0.3, 1) !important;
-        max-width: min(540px, calc(100vw - 32px)) !important;
+        max-width: min(460px, calc(100vw - 32px)) !important;
       }
 
       #audify-songchange-badge:active {
-        transform: translate(-50%, 0) scale(0.96) !important;
+        transform: translateY(0) scale(0.96) !important;
         transition: transform 0.1s cubic-bezier(0.16, 1, 0.3, 1) !important;
       }
 
       #audify-songchange-badge.audify-badge-show {
         opacity: 1 !important;
-        transform: translate(-50%, 0) scale(1) !important;
-        animation: audifyBadgeSpringIn 0.52s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+        transform: translateY(0) scale(1) !important;
+        animation: none !important;
       }
 
       #audify-songchange-badge.leaving {
-        animation: audifyBadgeSpringOut 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+        opacity: 0 !important;
+        transform: translateY(16px) scale(0.92) !important;
+        animation: none !important;
       }
 
       @keyframes audifyBadgeSpringIn {
@@ -1043,10 +1047,16 @@
       @media (max-width: 640px) {
         #audify-songchange-badge {
           top: auto !important;
-          bottom: max(18px, env(safe-area-inset-bottom)) !important;
+          bottom: max(14px, env(safe-area-inset-bottom)) !important;
+          left: 50% !important;
+          right: auto !important;
+          transform: translate(-50%, 20px) scale(0.92) !important;
           padding: 8px 16px 8px 12px !important;
           gap: 10px !important;
           pointer-events: none !important;
+        }
+        #audify-songchange-badge.audify-badge-show {
+          transform: translate(-50%, 0) scale(1) !important;
         }
         .audify-badge-title-text {
           font-size: 13px !important;
@@ -1367,6 +1377,14 @@
   function showSongChangeHUD(songInfo = {}, pattern) {
     ensureBorderDOM();
     let badge = document.getElementById('audify-songchange-badge');
+    const isActuallyPlaying = Boolean(
+      document.querySelector('main[data-paused], .deck[data-slot="live"]') ||
+      window.__audifyBgDj?.state?.isPlaying
+    );
+    if (!isActuallyPlaying) {
+      if (badge) badge.classList.remove('audify-badge-show');
+      return;
+    }
 
     if (badgeTimeout) {
       clearTimeout(badgeTimeout);

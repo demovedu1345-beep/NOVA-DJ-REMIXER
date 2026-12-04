@@ -151,37 +151,44 @@
     style.textContent = `
       #audify-dj-mode-bar {
         position: fixed;
-        top: max(58px, calc(env(safe-area-inset-top) + 52px));
+        top: max(6px, env(safe-area-inset-top));
         left: 12px;
-        z-index: 9990;
+        z-index: 9000;
         display: inline-flex;
-        gap: 6px;
-        padding: 4px;
+        align-items: center;
+        gap: 4px;
+        padding: 3px;
         border-radius: 999px;
         background: rgba(10, 10, 14, 0.92);
         border: 1px solid rgba(255, 255, 255, 0.16);
-        backdrop-filter: blur(12px);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
         font-family: system-ui, -apple-system, sans-serif;
       }
       .audify-mode-btn {
         border: 0;
         border-radius: 999px;
-        min-height: 38px;
-        padding: 8px 13px;
+        min-height: 30px;
+        padding: 5px 11px;
         font-size: 11px;
         font-weight: 700;
-        letter-spacing: 0.03em;
+        letter-spacing: 0.02em;
         cursor: pointer;
-        color: rgba(255, 255, 255, 0.82);
+        white-space: nowrap;
+        color: rgba(255, 255, 255, 0.85);
         background: transparent;
         transition: transform 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+      }
+      @media (max-width: 400px) {
+        #audify-dj-mode-bar { left: 8px; padding: 2px; gap: 2px; }
+        .audify-mode-btn { font-size: 10px; padding: 5px 8px; }
       }
       .audify-mode-btn:active { transform: scale(0.95); }
       .audify-mode-btn.active { background: #c8ff00; color: #050507; }
       #audify-bg-dj-panel {
         position: fixed;
         inset: 0;
-        z-index: 9995;
+        z-index: 10050;
         background: #050507;
         color: #fff;
         display: none;
@@ -202,15 +209,16 @@
         border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer;
       }
       .audify-bg-vibe.active { background: #c8ff00; color: #050507; border-color: #c8ff00; }
-      .audify-bg-list { flex: 1; overflow-y: auto; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+      .audify-bg-list { flex: 1 1 0%; min-height: 0; overflow-y: auto; overflow-x: hidden; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
       .audify-bg-row {
         display: flex; align-items: center; justify-content: space-between; gap: 10px;
         padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.05);
-        border: 1px solid rgba(255,255,255,0.08); cursor: pointer; text-align: left; color: #fff;
+        border: 1px solid rgba(255,255,255,0.08); cursor: pointer; text-align: left; color: #fff; flex-shrink: 0;
       }
       .audify-bg-row.active { border-color: #c8ff00; background: rgba(200,255,0,0.12); }
       .audify-bg-controls {
-        margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.12);
+        flex-shrink: 0; position: relative; z-index: 2; background: #050507;
+        margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.12);
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
       }
       .audify-bg-ctrl-btn {
@@ -343,10 +351,20 @@
     };
   }
 
+  function syncDockState() {
+    const isSplash = Boolean(
+      document.getElementById('splash-main-container') ||
+      document.querySelector('main a[href="/songs"]')
+    );
+    document.body.classList.toggle('audify-dock-active', !isSplash);
+  }
+
   function boot() {
     injectStyles();
     renderBar();
     renderPanel();
+    syncDockState();
+    setInterval(syncDockState, 800);
     if (window.__audifyPlayback?.subscribe) {
       window.__audifyPlayback.subscribe((evt) => {
         if (!evt || state.mode !== 'background') return;
