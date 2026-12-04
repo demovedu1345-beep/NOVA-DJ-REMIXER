@@ -352,10 +352,7 @@
   }
 
   function syncDockState() {
-    const isSplash = Boolean(
-      document.getElementById('splash-main-container') ||
-      document.querySelector('main a[href="/songs"]')
-    );
+    const isSplash = !document.querySelector('main button, .deck[data-slot="live"], main[data-paused]');
     document.body.classList.toggle('audify-dock-active', !isSplash);
   }
 
