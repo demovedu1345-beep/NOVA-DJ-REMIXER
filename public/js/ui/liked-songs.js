@@ -766,6 +766,13 @@
     }
   }
 
+  // Close Liked Songs or Google Account Chooser cleanly on Escape key (PC usability)
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (state.chooserOpen) { closeGoogleChooser(); return; }
+    if (state.modalOpen) closeModal();
+  });
+
   // Intercept top header SIGN IN button & disclaimer links
   document.addEventListener('click', (e) => {
     const signinBtn = e.target.closest('a[href*="/api/auth/google"], button[data-action="signin"], .nav-signin, [data-auth="signin"]');

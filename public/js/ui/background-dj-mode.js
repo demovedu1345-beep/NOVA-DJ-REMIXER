@@ -362,6 +362,12 @@
     renderPanel();
     syncDockState();
     setInterval(syncDockState, 800);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.panelOpen) {
+        state.panelOpen = false;
+        renderPanel();
+      }
+    });
     if (window.__audifyPlayback?.subscribe) {
       window.__audifyPlayback.subscribe((evt) => {
         if (!evt || state.mode !== 'background') return;
