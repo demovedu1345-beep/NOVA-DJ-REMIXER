@@ -919,6 +919,53 @@
     }
   }
 
+  // -----------------------------------------------------------------------
+  // 6. Interactive State, Beat Pulses & Motion Choreography
+  // -----------------------------------------------------------------------
+  let beatPulse = 1.0;
+  let flowVelocity = 1.0;
+  let flowSurgeTime = 0.0;
+  const mouse = { x: 0.5, y: 0.5, targetX: 0.5, targetY: 0.5, presence: 0 };
+  const pointer = { x: 0.5, y: 0.5, targetX: 0.5, targetY: 0.5, inside: false };
+  const curtainState = { px: 0, py: 0, reach: 0, clock: 0 };
+
+  // Pulse pool for zero GC churn in render loop
+  const PULSE_POOL_SIZE = MAX_PULSES;
+  const pulsePool = [];
+  for (let i = 0; i < PULSE_POOL_SIZE; i++) {
+    pulsePool.push({ x: 0, y: 0, age: 999.0, active: false });
+  }
+
+  function addPulse(x, y) {
+    let oldestIdx = 0;
+    let maxAge = -1;
+    let slot = -1;
+    for (let i = 0; i < PULSE_POOL_SIZE; i++) {
+      if (!pulsePool[i].active) {
+        slot = i;
+        break;
+      }
+      if (pulsePool[i].age > maxAge) {
+        maxAge = pulsePool[i].age;
+        oldestIdx = i;
+      }
+    }
+    if (slot === -1) slot = oldestIdx;
+    const p = pulsePool[slot];
+    p.x = x;
+    p.y = y;
+    p.age = 0.0;
+    p.active = true;
+  }
+
+  const pulseData = new Float32Array(MAX_PULSES * 4);
+  const paletteBuffer = new Float32Array(MAX_STOPS * 3);
+
+  let flow = 0;
+  let hue = 0;
+  let lastTime = performance.now();
+  let trackCounter = 0;
+
   let shockwaveTimer = 0;
 
   // Dynamic reduced-motion & pause tracking (shared across WebGL & mini spectrum)

@@ -8,7 +8,6 @@ const SITE_URL = 'https://audify-ai-dj.vercel.app';
 const ASSET_VERSION = '20261215';
 const OG_IMAGE_URL = `${SITE_URL}/opengraph-image.png`;
 const scriptTag = [
-  `<link rel="stylesheet" href="/styles/artist-explorer.css?v=${ASSET_VERSION}" />`,
   `<script src="/js/lib/lenis.min.js?v=${ASSET_VERSION}" defer></script>`,
   `<script src="/js/ui/smooth-scroll.js?v=${ASSET_VERSION}" defer></script>`,
   `<script src="/js/engine/beat-analyzer.js?v=${ASSET_VERSION}" defer></script>`,
@@ -156,11 +155,6 @@ function buildHeadTags({ title, description, canonicalUrl, ogTitle, ogDescriptio
   return [
     '<meta charSet="utf-8"/>',
     '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>',
-    '<meta name="mobile-web-app-capable" content="yes"/>',
-    '<meta name="apple-mobile-web-app-capable" content="yes"/>',
-    '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>',
-    '<meta name="theme-color" content="#050507"/>',
-    '<link rel="manifest" href="/manifest.webmanifest"/>',
     '<link rel="preload" href="/naux/static/immutable/media/83afe278b6a6bb3c-s.p.45535valc9rzk.woff2" as="font" crossorigin="" type="font/woff2"/>',
     '<link rel="preload" href="/naux/static/immutable/media/9e9f04e3c37952ab-s.p.002ht2t_o636a.woff2" as="font" crossorigin="" type="font/woff2"/>',
     '<link rel="stylesheet" href="/naux/static/immutable/chunks/2imx6i21-1sy0.css" data-precedence="next"/>',
@@ -171,9 +165,9 @@ function buildHeadTags({ title, description, canonicalUrl, ogTitle, ogDescriptio
     '<script src="/naux/static/immutable/chunks/turbopack-3ti37l80ec3r-.js" async=""></script>',
     '<script src="/naux/static/immutable/chunks/2corl6wyj4669.js" async=""></script>',
     '<script src="/naux/static/immutable/chunks/1re2h067bt17h.js" async=""></script>',
-    '<meta name="next-size-adjust" content=""/>',
     `<title>${escapeHtml(title)}</title>`,
     `<meta name="description" content="${escapeHtml(description)}"/>`,
+    '<link rel="manifest" href="/manifest.webmanifest"/>',
     `<link rel="canonical" href="${escapeHtml(canonicalUrl)}"/>`,
     `<meta property="og:title" content="${escapeHtml(ogTitle)}"/>`,
     `<meta property="og:description" content="${escapeHtml(ogDescription)}"/>`,
@@ -189,13 +183,14 @@ function buildHeadTags({ title, description, canonicalUrl, ogTitle, ogDescriptio
     '<meta name="twitter:card" content="summary_large_image"/>',
     `<meta name="twitter:title" content="${escapeHtml(ogTitle)}"/>`,
     `<meta name="twitter:description" content="${escapeHtml(ogDescription)}"/>`,
-    `<meta name="twitter:image" content="${OG_IMAGE_URL}"/>`,
+    '<meta name="twitter:image" content="https://audify-ai-dj.vercel.app/opengraph-image.png"/>',
     '<meta name="twitter:image:alt" content="Audify: the aux, handled. Party sets that drop straight into the hook."/>',
     '<meta name="twitter:image:type" content="image/png"/>',
     '<meta name="twitter:image:width" content="1200"/>',
     '<meta name="twitter:image:height" content="630"/>',
     '<link rel="icon" href="/icon?dbb33e0bd88ec9f4" type="image/png" sizes="192x192"/>',
     '<link rel="apple-touch-icon" href="/apple-icon?a64ab5920b136c6e" type="image/png" sizes="180x180"/>',
+    '<meta name="next-size-adjust" content=""/>',
     '<script src="/naux/static/immutable/chunks/0c0hxoamwjsbw.js" noModule=""></script>'
   ].join('');
 }
@@ -469,6 +464,7 @@ function buildCategoryFlightPayload(slug, cat, jsonLdItemList) {
     `11:${JSON.stringify([
       ["$", "title", "0", { children: `${label} 2026: ${count} hits for your house party · Audify` }],
       ["$", "meta", "1", { name: "description", content: pageDescription }],
+      ["$", "link", "manifest", { rel: "manifest", href: "/manifest.webmanifest" }],
       ["$", "link", "2", { rel: "canonical", href: `${SITE_URL}/songs/${slug}` }],
       ["$", "meta", "3", { property: "og:title", content: `${label} · Audify` }],
       ["$", "meta", "4", { property: "og:description", content: pageDescription }],
@@ -495,7 +491,7 @@ function buildCategoryFlightPayload(slug, cat, jsonLdItemList) {
     ])}`
   ];
 
-  return lines.join('\n');
+  return lines.join('\n') + '\n';
 }
 
 // Convert flight payload string to script tags chunked into <= 65536 bytes
@@ -574,7 +570,7 @@ for (const [slug, cat] of Object.entries(db)) {
     ogDescription: pageDescription
   });
 
-  const fullHtml = `<!DOCTYPE html><html lang="en"><head>${headHtml}</head><body><div hidden=""><!--$--><!--/$--></div><script type="application/ld+json">${SITE_LD_JSON}</script><div class="anton_3de222df-module__cdpv1W__variable inter_5901b7c6-module__ec5Qua__variable min-h-dvh bg-ink font-sans text-white"><main class="mx-auto flex min-h-dvh max-w-4xl flex-col px-6 py-10 md:px-10"><script type="application/ld+json">${safeJsonLd(jsonLdItemList)}</script><div class="flex items-center justify-between font-display text-3xl tracking-wide"><a href="/" class="text-lime">Audify</a><a href="/songs" class="text-2xl text-white/60 hover:text-white">ALL LISTS</a></div><h1 class="mt-[4vh] font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(48px,5.5vw,84px)]">${escapeHtml(label)}<!-- --> <!-- -->2026</h1><p class="mt-4 max-w-2xl text-lg text-white/65 md:text-xl">${escapeHtml(hint)}</p><p class="mt-3 text-base text-white/45">${count}<!-- --> songs<!-- -->, from ${escapeHtml(topArtists)} and more<!-- -->. Updated daily.</p><a href="${setUrl}" class="mt-8 self-start rounded-2xl bg-lime px-8 py-4 font-display text-2xl tracking-wide text-ink">PLAY THIS AS A SET →</a><ol class="mt-8 flex flex-col">${liItems}</ol><a href="${setUrl}" class="mt-10 self-start rounded-2xl bg-lime px-8 py-4 font-display text-2xl tracking-wide text-ink">PLAY THIS AS A SET →</a><p class="mt-6 text-sm text-white/40">Songs play through YouTube&#39;s official uploads. Audify starts each one at its best part.</p></main><!--$--><!--/$--></div><script src="/naux/static/immutable/chunks/25kvgcvbp6c14.js" id="_R_" async=""></script>${flightScripts}${scriptTag}</body></html>`;
+  const fullHtml = `<!DOCTYPE html><html lang="en"><head>${headHtml}</head><body><div hidden=""><!--$--><!--/$--></div><script type="application/ld+json">${SITE_LD_JSON}</script><div class="anton_3de222df-module__cdpv1W__variable inter_5901b7c6-module__ec5Qua__variable min-h-dvh bg-ink font-sans text-white"><main class="mx-auto flex min-h-dvh max-w-4xl flex-col px-6 py-10 md:px-10"><script type="application/ld+json">${safeJsonLd(jsonLdItemList)}</script><div class="flex items-center justify-between font-display text-3xl tracking-wide"><a href="/" class="text-lime">Audify</a><a href="/songs" class="text-2xl text-white/60 hover:text-white">ALL LISTS</a></div><h1 class="mt-[4vh] font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(48px,5.5vw,84px)]">${escapeHtml(label)}<!-- --> <!-- -->2026</h1><p class="mt-4 max-w-2xl text-lg text-white/65 md:text-xl">${escapeHtml(hint)}</p><p class="mt-3 text-base text-white/45">${count}<!-- --> songs<!-- -->, from ${escapeHtml(topArtists)} and more<!-- -->. Updated daily.</p><a href="${setUrl}" class="mt-8 self-start rounded-2xl bg-lime px-8 py-4 font-display text-2xl tracking-wide text-ink">PLAY THIS AS A SET →</a><ol class="mt-8 flex flex-col">${liItems}</ol><a href="${setUrl}" class="mt-10 self-start rounded-2xl bg-lime px-8 py-4 font-display text-2xl tracking-wide text-ink">PLAY THIS AS A SET →</a><p class="mt-6 text-sm text-white/40">Songs play through YouTube&#39;s official uploads. Audify starts each one at its best part.</p></main><!--$--><!--/$--></div><!--$!--><template data-dgst="BAILOUT_TO_CLIENT_SIDE_RENDERING"></template><!--/$--><script src="/naux/static/immutable/chunks/25kvgcvbp6c14.js" id="_R_" async=""></script>${flightScripts}${scriptTag}</body></html>`;
 
   const targetFiles = [
     path.join(songsDir, `${slug}.html`),
@@ -807,6 +803,7 @@ function buildDirectoryFlightPayload() {
     `16:${JSON.stringify([
       ["$", "title", "0", { children: "Party song lists · Hindi, Punjabi, English & Regional · Audify" }],
       ["$", "meta", "1", { name: "description", content: "Every song Audify plays, organized by language and vibe. Official versions, starting at their best part. Pick a list and play it as a set." }],
+      ["$", "link", "manifest", { rel: "manifest", href: "/manifest.webmanifest" }],
       ["$", "link", "2", { rel: "canonical", href: `${SITE_URL}/songs` }],
       ["$", "meta", "3", { property: "og:title", content: "Audify · The aux, handled" }],
       ["$", "meta", "4", { property: "og:description", content: "Tell Audify the room and it plays the set: Hindi and Punjabi party songs that drop straight into the hook and mix into the next." }],
@@ -833,7 +830,7 @@ function buildDirectoryFlightPayload() {
     ])}`
   ];
 
-  return lines.join('\n');
+  return lines.join('\n') + '\n';
 }
 
 const dirFlightScripts = serializeFlightScriptTags(buildDirectoryFlightPayload());
@@ -846,7 +843,7 @@ const dirHeadHtml = buildHeadTags({
   ogDescription: 'Tell Audify the room and it plays the set: Hindi and Punjabi party songs that drop straight into the hook and mix into the next.'
 });
 
-const directoryHtml = `<!DOCTYPE html><html lang="en"><head>${dirHeadHtml}</head><body><div hidden=""><!--$--><!--/$--></div><script type="application/ld+json">${SITE_LD_JSON}</script><div class="anton_3de222df-module__cdpv1W__variable inter_5901b7c6-module__ec5Qua__variable min-h-dvh bg-ink font-sans text-white"><main class="mx-auto flex min-h-dvh max-w-4xl flex-col px-6 py-10 md:px-10"><a href="/" class="font-display text-3xl tracking-wide text-lime">Audify</a><h1 class="mt-[4vh] font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(48px,5.5vw,84px)]">Party song lists</h1><p class="mt-4 max-w-2xl text-lg text-white/65 md:text-xl">The songs Audify plays, by language and mood, updated every day. Every song is the official version, and Audify starts each one at its best part. Pick a list and play it as a set.</p><ul class="mt-8 grid gap-3 sm:grid-cols-2">${catListHtml}</ul><a href="/" class="mt-10 self-start rounded-2xl bg-lime px-8 py-4 font-display text-2xl tracking-wide text-ink">BUILD YOUR SET →</a></main><!--$--><!--/$--></div><script src="/naux/static/immutable/chunks/25kvgcvbp6c14.js" id="_R_" async=""></script>${dirFlightScripts}${scriptTag}</body></html>`;
+const directoryHtml = `<!DOCTYPE html><html lang="en"><head>${dirHeadHtml}</head><body><div hidden=""><!--$--><!--/$--></div><script type="application/ld+json">${SITE_LD_JSON}</script><div class="anton_3de222df-module__cdpv1W__variable inter_5901b7c6-module__ec5Qua__variable min-h-dvh bg-ink font-sans text-white"><main class="mx-auto flex min-h-dvh max-w-4xl flex-col px-6 py-10 md:px-10"><a href="/" class="font-display text-3xl tracking-wide text-lime">Audify</a><h1 class="mt-[4vh] font-display text-[44px] uppercase leading-[0.9] md:text-[clamp(48px,5.5vw,84px)]">Party song lists</h1><p class="mt-4 max-w-2xl text-lg text-white/65 md:text-xl">The songs Audify plays, by language and mood, updated every day. Every song is the official version, and Audify starts each one at its best part. Pick a list and play it as a set.</p><ul class="mt-8 grid gap-3 sm:grid-cols-2">${catListHtml}</ul><a href="/" class="mt-10 self-start rounded-2xl bg-lime px-8 py-4 font-display text-2xl tracking-wide text-ink">BUILD YOUR SET →</a></main><!--$--><!--/$--></div><!--$!--><template data-dgst="BAILOUT_TO_CLIENT_SIDE_RENDERING"></template><!--/$--><script src="/naux/static/immutable/chunks/25kvgcvbp6c14.js" id="_R_" async=""></script>${dirFlightScripts}${scriptTag}</body></html>`;
 
 for (const dirFile of dirPages) {
   fs.writeFileSync(dirFile, directoryHtml, 'utf8');

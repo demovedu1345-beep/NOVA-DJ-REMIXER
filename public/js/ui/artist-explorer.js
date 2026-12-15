@@ -15,6 +15,23 @@
 
   if (typeof window === 'undefined') return;
 
+  // Inject artist-explorer.css AFTER window load (post-hydration) so static SSR song pages never hit React #418
+  function ensureArtistExplorerCss() {
+    try {
+      if (!document.querySelector('link[href*="artist-explorer.css"]')) {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = '/styles/artist-explorer.css?v=20261215';
+        document.head.appendChild(link);
+      }
+    } catch (_) {}
+  }
+  if (document.readyState === 'complete') {
+    setTimeout(ensureArtistExplorerCss, 150);
+  } else {
+    window.addEventListener('load', () => setTimeout(ensureArtistExplorerCss, 50), { once: true });
+  }
+
   // Global state
   let currentLang = 'hindi';
   let currentSubcategory = 'all';
@@ -615,8 +632,19 @@
   // -------------------------------------------------------------
   // Inject Header "ARTISTS" Navigation Pill
   // -------------------------------------------------------------
+  let pageLoadDone = document.readyState === 'complete';
+  if (!pageLoadDone) {
+    window.addEventListener('load', () => {
+      setTimeout(() => {
+        pageLoadDone = true;
+        injectArtistHeaderNav();
+      }, 300);
+    }, { once: true });
+  }
+
   function injectArtistHeaderNav() {
-    // Preserve clean player header without extra clutter
+    // Preserve clean player header without extra clutter; never mutate static /songs* SSR DOM pre-hydration
+    if (/^\/songs(?:\/|$)/.test(window.location.pathname) && !pageLoadDone) return;
     if (document.querySelector('main[data-paused]') || document.querySelector('.deck')) return;
     let navPill = document.getElementById('audify-artist-header-pill');
     const controlPills = document.getElementById('audify-control-pills-container');
