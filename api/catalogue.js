@@ -229,6 +229,10 @@ async function queryItunes(q, limit) {
 
 export default async function handler(req, res) {
   if (handlePreflight(req, res)) return;
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', 'GET');
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+  }
   const query = getQueryParams(req);
   const q = String(query.q || '').trim().slice(0, 140);
   const genre = String(query.genre || '').trim().slice(0, 60);
@@ -244,16 +248,24 @@ export default async function handler(req, res) {
   const qLower = effectiveQ.toLowerCase();
 
   // High-priority local Curated Songs & Artists search
+  const BLACKLIST_VIDS = new Set([
+    '7PCkvCPvDXk', 'vX2cDW8LUWk', 'VAdGW7QDJUI', 'V7LwfY5U5WI',
+    'CZt-rVn2BJs', 'Gr8G_ldltDE', 'GftlBD-Apu8', 'k_WdQe_6k4g'
+  ]);
   const localCurated = [];
   let matchedArtist = null;
 
   for (const lang of ['hindi', 'english']) {
     for (const art of Object.values(ARTISTS_DB[lang] || {})) {
       if ((art.name || '').toLowerCase().includes(qLower) || (art.altNames || []).some(alt => alt.toLowerCase().includes(qLower))) {
-        matchedArtist = { id: art.id, name: art.name, image: art.image, bio: art.bio, subcategories: art.subcategories };
+        if (!matchedArtist) {
+          matchedArtist = { id: art.id, name: art.name, image: art.image, bio: art.bio, subcategories: art.subcategories };
+        }
         for (const s of (art.songs || []).slice(0, 20)) {
+          const vId = s.videoId || (Array.isArray(s.youtube_ids) ? s.youtube_ids[0] : '');
+          if (!vId || BLACKLIST_VIDS.has(vId)) continue;
           localCurated.push({
-            id: s.id || `curated-${s.videoId}`,
+            id: s.id || `curated-${vId}`,
             source: 'curated',
             provider: 'YouTube Verified',
             playback: 'youtube-cue',
@@ -262,23 +274,24 @@ export default async function handler(req, res) {
             artist: s.artist,
             durationSec: s.durationSec || 210,
             duration: s.durationSec || 210,
-            entrySec: s.entrySec || 35,
-            exitSec: s.exitSec || 75,
-            videoId: s.videoId,
+            entrySec: s.entrySec ?? 35,
+            exitSec: s.exitSec ?? 75,
+            videoId: vId,
+            youtube_ids: Array.isArray(s.youtube_ids) && s.youtube_ids.length ? s.youtube_ids : [vId],
             year: s.year || '2024'
           });
         }
-        break;
       }
     }
-    if (matchedArtist) break;
   }
 
   for (const cat of Object.values(CURATED_CATEGORIES_DB)) {
     if ((cat.slug || '').toLowerCase().includes(qLower) || (cat.name || '').toLowerCase().includes(qLower)) {
       for (const s of (cat.songs || []).slice(0, 20)) {
+        const vId = s.videoId || (Array.isArray(s.youtube_ids) ? s.youtube_ids[0] : '');
+        if (!vId || BLACKLIST_VIDS.has(vId)) continue;
         localCurated.push({
-          id: s.id || `curated-${s.videoId}`,
+          id: s.id || `curated-${vId}`,
           source: 'curated',
           provider: 'YouTube Verified',
           playback: 'youtube-cue',
@@ -287,9 +300,10 @@ export default async function handler(req, res) {
           artist: s.artist,
           durationSec: s.durationSec || 210,
           duration: s.durationSec || 210,
-          entrySec: s.entrySec || 35,
-          exitSec: s.exitSec || 75,
-          videoId: s.videoId,
+          entrySec: s.entrySec ?? 35,
+          exitSec: s.exitSec ?? 75,
+          videoId: vId,
+          youtube_ids: Array.isArray(s.youtube_ids) && s.youtube_ids.length ? s.youtube_ids : [vId],
           year: s.year || '2024'
         });
       }
@@ -315,7 +329,8 @@ export default async function handler(req, res) {
     tasks.push(Promise.resolve([]));
   }
 
-  tasks.push(page === 1 ? searchCachedTracks(effectiveQ, 8) : Promise.resolve([]));
+  const shouldSearchCached = page === 1 && provider !== 'audius' && provider !== 'itunes' && provider !== 'openverse';
+  tasks.push(shouldSearchCached ? searchCachedTracks(effectiveQ, 8) : Promise.resolve([]));
 
   const [audius, openverse, itunes, cached] = await Promise.all(tasks);
   const seen = new Set();

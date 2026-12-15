@@ -11,6 +11,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
   opacity: 1;
   visibility: visible;
   transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.25s ease;
@@ -35,8 +37,8 @@
   z-index: 1;
   width: 95vw;
   max-width: 1200px;
-  height: 90vh;
-  max-height: 860px;
+  height: 90dvh;
+  max-height: min(860px, 90dvh);
   background: #09090d;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 28px;
@@ -55,8 +57,10 @@
 /* Header */
 .audify-artist-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 20px 28px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(10, 10, 14, 0.6);
@@ -66,7 +70,10 @@
 .audify-artist-title-cluster {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .audify-artist-badge-pill {
@@ -79,6 +86,7 @@
   color: #D4FF00;
   border-radius: 9999px;
   text-transform: uppercase;
+  flex-shrink: 0;
 }
 
 .audify-artist-main-heading {
@@ -88,6 +96,8 @@
   color: #FFFFFF;
   margin: 0;
   text-transform: uppercase;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .audify-artist-lang-toggle {
@@ -97,18 +107,23 @@
   border-radius: 9999px;
   padding: 3px;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .audify-artist-lang-btn {
   font-family: 'Anton', sans-serif;
   font-size: 13px;
   letter-spacing: 0.08em;
-  padding: 6px 16px;
+  min-height: 38px;
+  padding: 6px 14px;
   border-radius: 9999px;
   border: none;
   background: transparent;
   color: rgba(255, 255, 255, 0.6);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: all 0.2s ease;
 }
 
@@ -119,8 +134,11 @@
 }
 
 .audify-artist-close-btn {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  min-height: 42px;
+  flex-shrink: 0;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -133,16 +151,21 @@
   transition: all 0.2s ease;
 }
 
-.audify-artist-close-btn:hover {
-  background: rgba(255, 255, 255, 0.15);
-  color: #FFFFFF;
-  border-color: rgba(255, 255, 255, 0.3);
+@media (hover: hover) and (pointer: fine) {
+  .audify-artist-close-btn:hover {
+    background: rgba(255, 255, 255, 0.15);
+    color: #FFFFFF;
+    border-color: rgba(255, 255, 255, 0.3);
+  }
 }
 
 /* Body Container */
 .audify-artist-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 24px 28px;
   display: flex;
   flex-direction: column;
@@ -154,6 +177,8 @@
   display: flex;
   gap: 8px;
   overflow-x: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
   padding-bottom: 8px;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
@@ -165,19 +190,24 @@
   font-size: 13px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+  min-height: 38px;
   padding: 8px 18px;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: rgba(255, 255, 255, 0.7);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
   transition: all 0.2s ease;
 }
 
-.audify-artist-subcat-pill:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #FFFFFF;
-  border-color: rgba(255, 255, 255, 0.25);
+@media (hover: hover) and (pointer: fine) {
+  .audify-artist-subcat-pill:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #FFFFFF;
+    border-color: rgba(255, 255, 255, 0.25);
+  }
 }
 
 .audify-artist-subcat-pill.active {
@@ -197,6 +227,7 @@
 
 .audify-artist-input-wrap {
   flex: 1;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -212,13 +243,15 @@
 
 .audify-artist-input {
   width: 100%;
-  padding: 12px 42px 12px 44px;
+  min-width: 0;
+  padding: 12px 46px 12px 44px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 16px;
   color: #FFFFFF;
-  font-size: 14px;
+  font-size: 16px;
   outline: none;
+  box-sizing: border-box;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
@@ -229,7 +262,14 @@
 
 .audify-artist-clear-btn {
   position: absolute;
-  right: 14px;
+  right: 4px;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: none;
   color: rgba(255, 255, 255, 0.6);
@@ -254,6 +294,7 @@
 }
 
 .audify-artist-card {
+  min-width: 0;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 20px;
@@ -267,11 +308,13 @@
   transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.audify-artist-card:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(212, 255, 0, 0.4);
-  transform: translateY(-4px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 20px rgba(212, 255, 0, 0.15);
+@media (hover: hover) and (pointer: fine) {
+  .audify-artist-card:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(212, 255, 0, 0.4);
+    transform: translateY(-4px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 20px rgba(212, 255, 0, 0.15);
+  }
 }
 
 .audify-artist-avatar-wrap {
@@ -289,8 +332,10 @@
   transition: border-color 0.2s ease;
 }
 
-.audify-artist-card:hover .audify-artist-avatar {
-  border-color: #D4FF00;
+@media (hover: hover) and (pointer: fine) {
+  .audify-artist-card:hover .audify-artist-avatar {
+    border-color: #D4FF00;
+  }
 }
 
 .audify-artist-check {
@@ -317,6 +362,8 @@
   color: #FFFFFF;
   margin: 0;
   text-transform: uppercase;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .audify-artist-meta {
@@ -347,13 +394,18 @@
 
 .audify-artist-card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   width: 100%;
   margin-top: auto;
 }
 
 .audify-artist-play-btn {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-family: 'Anton', sans-serif;
   font-size: 11px;
   letter-spacing: 0.08em;
@@ -363,14 +415,14 @@
   border: none;
   border-radius: 10px;
   cursor: pointer;
-  transition: transform 0.15s ease, background-color 0.15s ease;
-}
-
-.audify-artist-play-btn:hover {
-  background: #e1ff33;
+  transition: scale 0.15s ease, background-color 0.15s ease;
 }
 
 .audify-artist-view-btn {
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-family: 'Anton', sans-serif;
   font-size: 11px;
   letter-spacing: 0.08em;
@@ -383,8 +435,13 @@
   transition: background-color 0.15s ease;
 }
 
-.audify-artist-view-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+@media (hover: hover) and (pointer: fine) {
+  .audify-artist-play-btn:hover {
+    background: #e1ff33;
+  }
+  .audify-artist-view-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+  }
 }
 
 /* Profile Full View */
@@ -397,6 +454,9 @@
 
 .audify-profile-back-btn {
   align-self: flex-start;
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
   font-family: 'Anton', sans-serif;
   font-size: 13px;
   letter-spacing: 0.08em;
@@ -451,6 +511,8 @@
 
 .audify-profile-hero-details {
   flex: 1;
+  min-width: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -479,6 +541,7 @@
   color: #FFFFFF;
   margin: 0;
   text-transform: uppercase;
+  overflow-wrap: anywhere;
 }
 
 .audify-profile-bio {
@@ -487,12 +550,14 @@
   color: rgba(255, 255, 255, 0.7);
   margin: 0;
   max-width: 720px;
+  overflow-wrap: anywhere;
 }
 
 .audify-profile-stats {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.45);
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   margin-top: 4px;
@@ -500,6 +565,7 @@
 
 .audify-profile-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-top: 12px;
 }
@@ -508,6 +574,7 @@
   font-family: 'Anton', sans-serif;
   font-size: 16px;
   letter-spacing: 0.08em;
+  min-height: 44px;
   padding: 12px 28px;
   background: #D4FF00;
   color: #050507;
@@ -515,17 +582,14 @@
   border-radius: 14px;
   cursor: pointer;
   box-shadow: 0 4px 20px rgba(212, 255, 0, 0.4);
-  transition: transform 0.15s ease, background-color 0.15s ease;
-}
-
-.audify-btn-primary:hover {
-  background: #e1ff33;
+  transition: scale 0.15s ease, background-color 0.15s ease;
 }
 
 .audify-btn-secondary {
   font-family: 'Anton', sans-serif;
   font-size: 16px;
   letter-spacing: 0.08em;
+  min-height: 44px;
   padding: 12px 24px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.2);
@@ -535,8 +599,13 @@
   transition: background-color 0.15s ease;
 }
 
-.audify-btn-secondary:hover {
-  background: rgba(255, 255, 255, 0.15);
+@media (hover: hover) and (pointer: fine) {
+  .audify-btn-primary:hover {
+    background: #e1ff33;
+  }
+  .audify-btn-secondary:hover {
+    background: rgba(255, 255, 255, 0.15);
+  }
 }
 
 /* Popular Hits Grid */
@@ -563,13 +632,14 @@
 
 .audify-profile-popular-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 10px;
 }
 
 .audify-profile-track-card {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 12px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -579,9 +649,11 @@
   transition: all 0.2s ease;
 }
 
-.audify-profile-track-card:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(212, 255, 0, 0.3);
+@media (hover: hover) and (pointer: fine) {
+  .audify-profile-track-card:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(212, 255, 0, 0.3);
+  }
 }
 
 .audify-profile-track-num {
@@ -648,8 +720,10 @@
   border-bottom: none;
 }
 
-.audify-profile-song-row:hover {
-  background: rgba(255, 255, 255, 0.06);
+@media (hover: hover) and (pointer: fine) {
+  .audify-profile-song-row:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
 }
 
 .audify-profile-row-idx {
@@ -693,6 +767,11 @@
   font-family: 'Anton', sans-serif;
   font-size: 11px;
   letter-spacing: 0.08em;
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   padding: 4px 12px;
   background: rgba(212, 255, 0, 0.15);
   border: 1px solid rgba(212, 255, 0, 0.4);
@@ -702,9 +781,11 @@
   transition: all 0.15s ease;
 }
 
-.audify-profile-song-row:hover .audify-profile-row-play {
-  background: #D4FF00;
-  color: #050507;
+@media (hover: hover) and (pointer: fine) {
+  .audify-profile-song-row:hover .audify-profile-row-play {
+    background: #D4FF00;
+    color: #050507;
+  }
 }
 
 /* Loading & Empty States */
@@ -745,31 +826,31 @@
   text-align: center;
 }
 
-/* Squeeze Click Micro-Interaction */
+/* Squeeze Click Micro-Interaction (uses individual `scale` so translate(-50%, -50%) stays centered) */
 .squeeze:active {
-  transform: scale(0.96) !important;
+  scale: 0.95 !important;
 }
 
 /* Mobile Responsiveness */
 @media (max-width: 768px) {
   .audify-artist-sheet {
     width: 100vw;
-    height: 100vh;
-    max-height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
     border-radius: 0;
     border: none;
   }
 
   .audify-artist-header {
-    padding: 16px;
+    padding: max(12px, env(safe-area-inset-top, 12px)) max(14px, env(safe-area-inset-right, 14px)) 12px max(14px, env(safe-area-inset-left, 14px));
   }
 
   .audify-artist-body {
-    padding: 16px;
+    padding: 14px max(14px, env(safe-area-inset-right, 14px)) calc(120px + env(safe-area-inset-bottom, 20px)) max(14px, env(safe-area-inset-left, 14px));
   }
 
   .audify-artist-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
 
@@ -790,12 +871,23 @@
     height: 100dvh;
     max-height: 100dvh;
   }
+  .audify-artist-header {
+    padding: max(10px, env(safe-area-inset-top, 10px)) max(12px, env(safe-area-inset-right, 12px)) 10px max(12px, env(safe-area-inset-left, 12px));
+    gap: 8px;
+  }
+  .audify-artist-main-heading {
+    font-size: clamp(18px, 5.2vw, 22px);
+  }
+  .audify-artist-search-bar {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
   .audify-artist-body {
-    padding: 12px 14px calc(120px + env(safe-area-inset-bottom, 20px));
+    padding: 12px max(12px, env(safe-area-inset-right, 12px)) calc(120px + env(safe-area-inset-bottom, 20px)) max(12px, env(safe-area-inset-left, 12px));
   }
   .audify-artist-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
   .audify-artist-card {
     padding: 12px 10px;
@@ -811,7 +903,7 @@
     width: 88px;
     height: 88px;
   }
-  .audify-profile-title {
+  .audify-profile-name {
     font-size: 28px;
   }
 }
@@ -834,28 +926,26 @@
   pointer-events: none !important;
 }
 
-/* Hardware Acceleration & Paint Decoupling for 120 FPS */
+/* Hardware Acceleration & Paint Decoupling for 120 FPS (excludes .squeeze so centered translate(-50%,-50%) stays intact) */
 #audify-aurora-canvas,
 #audify-rgb-aurora-border,
-#audify-control-pills-container,
-.audify-pill-btn,
-.audify-artist-card,
 .audify-artist-sheet,
-#audify-eq-card,
-.squeeze {
+#audify-eq-card {
   -webkit-transform: translate3d(0, 0, 0);
   transform: translate3d(0, 0, 0);
   -webkit-backface-visibility: hidden;
   backface-visibility: hidden;
 }
 
-/* Emil Kowalski Tactile Squeeze Physics */
+/* Emil Kowalski Tactile Squeeze Physics (individual `scale` property preserves centered transforms) */
 .audify-pill-btn, .audify-artist-card, .squeeze {
-  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.16s ease, background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease !important;
+  transition: scale 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.16s ease, background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease !important;
   touch-action: manipulation !important;
 }
-.audify-pill-btn:active, .audify-artist-card:active, .squeeze:active {
-  transform: scale(0.96) translate3d(0, 0, 0) !important;
+.audify-pill-btn:active:not(:disabled),
+.audify-artist-card:active,
+.squeeze:active:not(:disabled) {
+  scale: 0.95 !important;
 }
 
 html {
@@ -867,7 +957,7 @@ html {
   overflow-x: clip !important;
   overflow-y: auto !important;
   -webkit-text-size-adjust: 100% !important;
-  touch-action: pan-y pinch-zoom !important;
+  touch-action: pan-x pan-y pinch-zoom !important;
 }
 
 body {
@@ -908,105 +998,6 @@ body {
   pointer-events: none !important;
 }
 
-/* Mobile Responsive Constraints (< 768px) */
-@media (max-width: 768px) {
-  .audify-artist-sheet {
-    width: 100% !important;
-    max-width: 100% !important;
-    height: 100dvh !important;
-    max-height: 100dvh !important;
-    border-radius: 0 !important;
-    border: none !important;
-  }
-
-  #audify-control-pills-container {
-    max-width: calc(100vw - 165px) !important;
-    min-width: 0 !important;
-    flex-shrink: 1 !important;
-    gap: 4px !important;
-    margin-right: 0 !important;
-    margin-left: 6px !important;
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    white-space: nowrap !important;
-    scrollbar-width: none !important;
-    -webkit-overflow-scrolling: touch !important;
-    box-sizing: border-box !important;
-  }
-  #audify-control-pills-container::-webkit-scrollbar {
-    display: none !important;
-  }
-  .audify-pill-btn {
-    height: 30px !important;
-    padding: 0 7px !important;
-    font-size: 11px !important;
-    white-space: nowrap !important;
-    flex-shrink: 0 !important;
-    touch-action: manipulation !important;
-  }
-  .audify-pill-btn > * {
-    pointer-events: none !important;
-  }
-  .audify-pill-tag-aurora,
-  .audify-pill-tag-mix,
-  #audify-fullscreen-text {
-    display: none !important;
-  }
-  #audify-mix-label,
-  #audify-aurora-label {
-    max-width: 60px !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-    white-space: nowrap !important;
-  }
-  #audify-mini-spectrum-canvas {
-    width: 24px !important;
-    height: 10px !important;
-    margin-left: 2px !important;
-    pointer-events: none !important;
-  }
-  #audify-artist-header-pill {
-    height: 30px !important;
-    padding: 0 7px !important;
-    font-size: 11px !important;
-    flex-shrink: 0 !important;
-    touch-action: manipulation !important;
-  }
-
-  /* Force vertical single-column card stack on mobile wizard */
-  .grid.sm\:grid-cols-2.md\:grid-cols-3,
-  .grid.md\:grid-cols-3,
-  .grid.sm\:grid-cols-2 {
-    grid-template-columns: 1fr !important;
-  }
-
-  /* Wizard & Grid Container edge padding */
-  .grid {
-    max-width: 100% !important;
-    box-sizing: border-box !important;
-  }
-
-  /* Safe-area padding on body only */
-  body {
-    padding-top: env(safe-area-inset-top, 0px) !important;
-    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
-  }
-  
-  /* Ensure header elements fit smoothly with zero cutoff */
-  header, [role="banner"], div.flex.items-center.justify-between {
-    max-width: 100% !important;
-    box-sizing: border-box !important;
-  }
-
-  /* Full Screen button */
-  #audify-fullscreen-btn {
-    border: 1.5px solid rgba(255, 255, 255, 0.3) !important;
-    color: #ffffff !important;
-    box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.15) !important;
-  }
-}
-
-
 /* =========================================================================
    Player Stage & Deck Perfect Layout (Zero Collision Guarantee)
    Strictly prevents element collision, overlapping, and button occlusion
@@ -1022,9 +1013,11 @@ main:not([data-paused]):not(:has(.deck)) {
   position: relative !important;
   z-index: 2 !important;
   -webkit-overflow-scrolling: touch !important;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 
-/* Player Stage ONLY: Lock to viewport height so decks & transport stay cleanly docked */
+/* Player Stage ONLY: Lock to viewport height on tall desktop screens */
 main[data-paused],
 main:has(.deck) {
   display: flex !important;
@@ -1035,10 +1028,10 @@ main:has(.deck) {
   box-sizing: border-box !important;
   position: relative !important;
   z-index: 2 !important;
-  padding-left: clamp(20px, 3.6vw, 56px) !important;
-  padding-right: clamp(20px, 3.6vw, 56px) !important;
-  padding-top: clamp(14px, 2.2vh, 28px) !important;
-  padding-bottom: clamp(14px, 2.2vh, 28px) !important;
+  padding-left: max(clamp(20px, 3.6vw, 56px), env(safe-area-inset-left, 0px)) !important;
+  padding-right: max(clamp(20px, 3.6vw, 56px), env(safe-area-inset-right, 0px)) !important;
+  padding-top: max(clamp(14px, 2.2vh, 28px), env(safe-area-inset-top, 0px)) !important;
+  padding-bottom: max(clamp(14px, 2.2vh, 28px), env(safe-area-inset-bottom, 0px)) !important;
 }
 
 /* Header container: single row flex alignment */
@@ -1046,10 +1039,13 @@ main > div.relative.z-30.flex {
   position: relative !important;
   display: flex !important;
   align-items: center !important;
+  gap: 8px !important;
   width: 100% !important;
+  max-width: 100% !important;
   flex-shrink: 0 !important;
   min-height: 56px !important;
   height: 56px !important;
+  box-sizing: border-box !important;
 }
 
 /* Audify Brand Logo - Bold, prominent, matching reference */
@@ -1057,7 +1053,7 @@ main:has(.deck) > div.relative.z-30.flex > span.text-lime,
 main[data-paused] > div.relative.z-30.flex > span.text-lime,
 header span.text-lime {
   font-family: var(--font-display, Anton, sans-serif) !important;
-  font-size: clamp(38px, 4.4vw, 56px) !important;
+  font-size: clamp(34px, 4vw, 54px) !important;
   letter-spacing: 0.02em !important;
   line-height: 1 !important;
   color: #D4FF00 !important;
@@ -1066,7 +1062,59 @@ header span.text-lime {
   text-shadow: 0 0 24px rgba(212, 255, 0, 0.45) !important;
 }
 
-/* 1. Header Centered Category Button (Dead-Center Alignment on Tablet & Desktop with ZERO Truncation) */
+/* Base Control Pills & EQ button in top right (Desktop defaults, overridden cleanly below for mobile) */
+#audify-control-pills-container {
+  display: inline-flex !important;
+  align-items: center !important;
+  flex-shrink: 1 !important;
+  min-width: 0 !important;
+  margin-right: 8px !important;
+  margin-left: 0 !important;
+}
+
+#audify-eq-btn {
+  height: 40px !important;
+  min-height: 40px !important;
+  padding: 0 14px !important;
+  font-size: 14px !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+  gap: 8px !important;
+  border-radius: 9999px !important;
+}
+
+#audify-mini-spectrum-canvas {
+  width: 52px !important;
+  height: 22px !important;
+}
+
+main > div.relative.z-30.flex div.ml-auto {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  min-width: 0 !important;
+  flex-shrink: 0 !important;
+}
+
+main > div.relative.z-30.flex div.ml-auto button.tabular-nums {
+  font-size: clamp(14px, 1.2vw, 18px) !important;
+  min-height: 40px !important;
+  padding: 6px 14px !important;
+  gap: 8px !important;
+  border-radius: 9999px !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-eq-btn) {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  flex-shrink: 0 !important;
+}
+
+/* 1. Header Centered Category Button (Dead-Center Alignment Strictly Between Logo & .ml-auto) */
 @media (min-width: 768px) {
   main div.relative.z-30.flex > button[class*="left-1/2"],
   main button[class*="left-1/2"],
@@ -1076,26 +1124,33 @@ header span.text-lime {
     left: 50% !important;
     top: 50% !important;
     transform: translate(-50%, -50%) !important;
-    max-width: min(65vw, 750px) !important;
+    max-width: clamp(180px, 38vw, 520px) !important;
     width: max-content !important;
-    padding: 7px 22px !important;
-    font-size: clamp(13px, 1.25vw, 18px) !important;
+    padding: 7px 18px !important;
+    font-size: clamp(13px, 1.25vw, 17px) !important;
     z-index: 25 !important;
     white-space: nowrap !important;
     align-items: center !important;
-    gap: 10px !important;
+    gap: 8px !important;
     border: 2px solid rgba(255, 255, 255, 0.28) !important;
     border-radius: 9999px !important;
-    background: rgba(10, 10, 14, 0.4) !important;
+    background: rgba(10, 10, 14, 0.55) !important;
     backdrop-filter: blur(12px) !important;
+    overflow: hidden !important;
   }
 
   main button[class*="left-1/2"] span,
   header button[class*="left-1/2"] span {
     white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    min-width: 0 !important;
+  }
+
+  main button[class*="left-1/2"] span.text-lime,
+  header button[class*="left-1/2"] span.text-lime {
+    flex-shrink: 0 !important;
     overflow: visible !important;
-    text-overflow: clip !important;
-    max-width: none !important;
   }
 
   /* Hide row 2 mobile button on desktop/tablet */
@@ -1105,41 +1160,14 @@ header span.text-lime {
   }
 }
 
-/* Mobile Portrait (< 768px width) */
-@media (max-width: 767px) {
+@media (min-width: 768px) and (max-width: 1100px) {
   main div.relative.z-30.flex > button[class*="left-1/2"],
   main button[class*="left-1/2"],
   header button[class*="left-1/2"] {
-    display: none !important;
-  }
-
-  main > button[class*="md:hidden"],
-  #btn-open-vibe-mobile {
-    display: flex !important;
-    width: fit-content !important;
-    max-width: calc(100vw - 28px) !important;
-    overflow: hidden !important;
-    margin-top: 6px !important;
-    margin-bottom: 2px !important;
-    padding: 4px 12px !important;
-    font-size: clamp(11px, 3.2vw, 13px) !important;
-    white-space: nowrap !important;
-    align-items: center !important;
+    max-width: clamp(170px, 28vw, 310px) !important;
+    padding: 6px 14px !important;
+    font-size: clamp(12px, 1.3vw, 15px) !important;
     gap: 6px !important;
-    flex-shrink: 0 !important;
-  }
-
-  main > button[class*="md:hidden"] span:first-child,
-  #btn-open-vibe-mobile span:first-child {
-    white-space: nowrap !important;
-    overflow: hidden !important;
-    text-overflow: ellipsis !important;
-    min-width: 0 !important;
-  }
-
-  main > button[class*="md:hidden"] span.text-lime,
-  #btn-open-vibe-mobile span.text-lime {
-    flex-shrink: 0 !important;
   }
 }
 
@@ -1170,7 +1198,6 @@ main > div.relative.z-10.flex-1 {
   .deck {
     width: 62% !important;
   }
-  /* Cueing Deck proportional styling (Desktop horizontal split) */
   .deck[data-slot="cue"] {
     opacity: 0.55 !important;
     transform: translate(114%, 0) scale(0.72) !important;
@@ -1197,13 +1224,15 @@ main > div.relative.z-10.flex-1 {
 /* Song Title in Deck: Bold, Heroic Anton font - Grand Cinematic Scale */
 .deck h2 {
   font-family: var(--font-display, Anton, sans-serif) !important;
-  font-size: clamp(58px, min(10.5vw, 16vh), 155px) !important;
+  font-size: clamp(54px, min(10vw, 15vh), 150px) !important;
   line-height: 0.88 !important;
   letter-spacing: -0.015em !important;
   display: -webkit-box !important;
   -webkit-line-clamp: 2 !important;
   -webkit-box-orient: vertical !important;
   overflow: hidden !important;
+  overflow-wrap: anywhere !important;
+  min-width: 0 !important;
   text-transform: uppercase !important;
   color: #FFFFFF !important;
   margin-top: 4px !important;
@@ -1219,6 +1248,8 @@ main > div.relative.z-10.flex-1 {
   color: rgba(255, 255, 255, 0.85) !important;
   font-weight: 600 !important;
   letter-spacing: 0.01em !important;
+  overflow-wrap: anywhere !important;
+  min-width: 0 !important;
 }
 
 /* Waveform: Grand DJ visualizer with tall, chunky, reactive audio bars */
@@ -1268,6 +1299,7 @@ main > div[class*="border-y-2"] div.ticker-in {
 
 main > div[class*="border-y-2"] button {
   font-size: clamp(13px, 1.6vh, 18px) !important;
+  min-height: 38px !important;
   padding: 6px 16px !important;
   font-weight: 700 !important;
 }
@@ -1276,6 +1308,25 @@ main > div[class*="border-y-2"] button {
 @media (max-height: 500px) {
   main > div[class*="border-y-2"] {
     display: none !important;
+  }
+}
+
+/* Short-Height Viewports (<= 680px, including 1024x650): Allow vertical scroll instead of clipping */
+@media (max-height: 680px) {
+  main[data-paused],
+  main:has(.deck) {
+    height: auto !important;
+    min-height: 100dvh !important;
+    max-height: none !important;
+    overflow-y: auto !important;
+    overflow-x: clip !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+
+  main > div[class*="container-type"],
+  main > div.relative.z-10.flex-1 {
+    min-height: 220px !important;
+    overflow: hidden !important;
   }
 }
 
@@ -1302,24 +1353,23 @@ main > div[class*="gap-[2vw]"] button {
   align-items: center !important;
   justify-content: center !important;
   cursor: pointer !important;
-  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.15s ease !important;
+  transition: scale 0.15s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.15s ease !important;
 }
 
 main > div[class*="gap-[2vw]"] button:active {
-  transform: scale(0.96) !important;
+  scale: 0.96 !important;
 }
 
-/* YouTube Players: Keep inside viewport at 0.01 opacity behind main stage (z-index: 0 < z-index: 2)
-   so mobile browsers do not throttle/suspend off-screen video iframes */
+/* YouTube Players: Consistent alignment across both stylesheets without horizontal overflow */
 .naux-players,
 .naux-players[data-visible="true"],
 #naux-players,
 div[class*="naux-players"] {
   position: fixed !important;
-  left: 0 !important;
-  bottom: 0 !important;
+  left: env(safe-area-inset-left, 0px) !important;
+  bottom: env(safe-area-inset-bottom, 0px) !important;
   top: auto !important;
-  width: 320px !important;
+  width: min(320px, 100vw) !important;
   height: 180px !important;
   opacity: 0.01 !important;
   pointer-events: none !important;
@@ -1328,44 +1378,36 @@ div[class*="naux-players"] {
   overflow: hidden !important;
 }
 
-/* Control Pills & EQ button in top right */
-#audify-control-pills-container {
-  display: inline-flex !important;
-  align-items: center !important;
-  flex-shrink: 0 !important;
-  margin-right: 10px !important;
-  margin-left: 0 !important;
-}
+/* =========================================================================
+   Mobile & Tablet Responsive Overrides (< 768px) — Ordered AFTER Desktop Base
+   ========================================================================= */
+@media (max-width: 767px) {
+  .audify-artist-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+    border: none !important;
+  }
 
-#audify-eq-btn {
-  height: 40px !important;
-  padding: 0 14px !important;
-  font-size: 14px !important;
-  white-space: nowrap !important;
-  flex-shrink: 0 !important;
-  gap: 8px !important;
-  border-radius: 9999px !important;
-}
+  /* Force vertical single-column card stack on mobile wizard */
+  .grid.sm\:grid-cols-2.md\:grid-cols-3,
+  .grid.md\:grid-cols-3,
+  .grid.sm\:grid-cols-2 {
+    grid-template-columns: 1fr !important;
+  }
 
-#audify-mini-spectrum-canvas {
-  width: 52px !important;
-  height: 22px !important;
-}
+  .grid {
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
 
-main > div.relative.z-30.flex div.ml-auto button.tabular-nums {
-  font-size: clamp(14px, 1.2vw, 18px) !important;
-  padding: 6px 14px !important;
-  gap: 8px !important;
-  border-radius: 9999px !important;
-}
+  header, [role="banner"], div.flex.items-center.justify-between {
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
 
-main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-eq-btn) {
-  width: 40px !important;
-  height: 40px !important;
-  min-width: 40px !important;
-}
-
-@media (max-width: 767px), (max-height: 620px) {
   main[data-paused],
   main:has(.deck) {
     max-width: 100vw !important;
@@ -1375,16 +1417,22 @@ main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-
     overflow-y: auto !important;
     overflow-x: clip !important;
     -webkit-overflow-scrolling: touch !important;
-    touch-action: pan-y pinch-zoom !important;
-    padding-left: 14px !important;
-    padding-right: 14px !important;
+    touch-action: pan-x pan-y pinch-zoom !important;
+    padding-left: max(12px, env(safe-area-inset-left, 12px)) !important;
+    padding-right: max(12px, env(safe-area-inset-right, 12px)) !important;
     padding-top: max(12px, env(safe-area-inset-top, 12px)) !important;
-    padding-bottom: max(84px, calc(64px + env(safe-area-inset-bottom, 14px))) !important;
+    padding-bottom: max(92px, calc(70px + env(safe-area-inset-bottom, 16px))) !important;
+  }
+
+  main:not([data-paused]):not(:has(.deck)) {
+    padding-left: max(14px, env(safe-area-inset-left, 14px)) !important;
+    padding-right: max(14px, env(safe-area-inset-right, 14px)) !important;
+    padding-bottom: max(140px, calc(120px + env(safe-area-inset-bottom, 20px))) !important;
   }
 
   .audify-cap-pill {
     position: fixed;
-    left: 12px;
+    left: max(12px, env(safe-area-inset-left, 12px));
     bottom: max(12px, env(safe-area-inset-bottom, 12px));
     z-index: 44;
     display: inline-flex;
@@ -1400,11 +1448,14 @@ main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-
     pointer-events: none;
   }
 
-  /* Mobile GPU Compositor Optimization: replace expensive 28px backdrop-filters with crisp obsidian surfaces */
+  /* Mobile GPU Compositor Optimization: replace expensive backdrop-filters with crisp obsidian surfaces */
   .audify-like-pill,
   .audify-liked-header-pill,
   .audify-liked-backdrop,
   .audify-google-backdrop,
+  .audify-pill-btn,
+  .audify-artist-sheet,
+  #audify-songchange-badge,
   #audify-eq-overlay {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
@@ -1414,28 +1465,172 @@ main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-
     background: rgba(5, 5, 7, 0.92) !important;
   }
 
-  main:not([data-paused]):not(:has(.deck)) {
-    padding-left: 16px !important;
-    padding-right: 16px !important;
-    padding-bottom: max(140px, calc(120px + env(safe-area-inset-bottom, 20px))) !important;
-  }
-
+  /* Header Bar & Mobile Vibe Pill */
   main > div.relative.z-30.flex {
-    gap: 6px !important;
+    gap: 4px !important;
     font-size: 16px !important;
     width: 100% !important;
     min-height: 44px !important;
     height: auto !important;
+    flex-wrap: nowrap !important;
   }
 
   main:has(.deck) > div.relative.z-30.flex > span.text-lime,
-  main[data-paused] > div.relative.z-30.flex > span.text-lime {
+  main[data-paused] > div.relative.z-30.flex > span.text-lime,
+  header span.text-lime {
     font-size: 26px !important;
+  }
+
+  main div.relative.z-30.flex > button[class*="left-1/2"],
+  main button[class*="left-1/2"],
+  header button[class*="left-1/2"] {
+    display: none !important;
+  }
+
+  main > button[class*="md:hidden"],
+  #btn-open-vibe-mobile {
+    display: flex !important;
+    width: fit-content !important;
+    max-width: 100% !important;
+    min-height: 38px !important;
+    overflow: hidden !important;
+    margin-top: 6px !important;
+    margin-bottom: 4px !important;
+    padding: 6px 14px !important;
+    font-size: clamp(11px, 3.2vw, 13px) !important;
+    white-space: nowrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+    flex-shrink: 0 !important;
+  }
+
+  main > button[class*="md:hidden"] span:first-child,
+  #btn-open-vibe-mobile span:first-child {
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    min-width: 0 !important;
+  }
+
+  main > button[class*="md:hidden"] span.text-lime,
+  #btn-open-vibe-mobile span.text-lime {
+    flex-shrink: 0 !important;
+  }
+
+  /* Reconciled .ml-auto & #audify-control-pills-container Flex Shrinking + >=38px Touch Targets */
+  main > div.relative.z-30.flex div.ml-auto {
+    gap: 4px !important;
+    min-width: 0 !important;
+    flex: 1 1 auto !important;
+    justify-content: flex-end !important;
+    flex-wrap: nowrap !important;
+  }
+
+  #audify-control-pills-container {
+    min-width: 0 !important;
+    flex-shrink: 1 !important;
+    max-width: calc(100vw - 170px) !important;
+    gap: 4px !important;
+    margin-right: 0 !important;
+    margin-left: 0 !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    white-space: nowrap !important;
+    touch-action: pan-x pan-y !important;
+    scrollbar-width: none !important;
+    -webkit-overflow-scrolling: touch !important;
+    box-sizing: border-box !important;
+  }
+  #audify-control-pills-container::-webkit-scrollbar {
+    display: none !important;
+  }
+
+  .audify-pill-btn,
+  #audify-eq-btn,
+  #audify-artist-header-pill {
+    height: 38px !important;
+    min-height: 38px !important;
+    padding: 0 9px !important;
+    font-size: 11px !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+    gap: 5px !important;
+    touch-action: manipulation !important;
+  }
+  .audify-pill-btn > * {
+    pointer-events: none !important;
+  }
+  .audify-pill-tag-aurora,
+  .audify-pill-tag-mix,
+  #audify-fullscreen-text {
+    display: none !important;
+  }
+  #audify-mix-label,
+  #audify-aurora-label {
+    max-width: 60px !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+  }
+  #audify-mini-spectrum-canvas {
+    width: 24px !important;
+    height: 10px !important;
+    margin-left: 2px !important;
+    pointer-events: none !important;
+  }
+
+  main > div.relative.z-30.flex div.ml-auto button.tabular-nums {
+    min-height: 38px !important;
+    font-size: 11.5px !important;
+    padding: 4px 10px !important;
+    gap: 4px !important;
+    border-width: 1.5px !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+  }
+
+  main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-eq-btn) {
+    width: 38px !important;
+    height: 38px !important;
+    min-width: 38px !important;
+    min-height: 38px !important;
+    padding: 0 !important;
+    flex-shrink: 0 !important;
+  }
+
+  #audify-fullscreen-btn {
+    border: 1.5px solid rgba(255, 255, 255, 0.3) !important;
+    color: #ffffff !important;
+    box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.15) !important;
+  }
+
+  /* Mobile Dual-Deck Stage: Live deck participates in flex flow so it NEVER overlaps ticker or transport buttons */
+  main > div[class*="container-type"],
+  main > div.relative.z-10.flex-1 {
+    overflow: hidden !important;
+    min-height: 0 !important;
+    margin-top: 8px !important;
+    margin-bottom: 10px !important;
   }
 
   .deck {
     width: 100% !important;
     gap: clamp(6px, 1.4vh, 14px) !important;
+  }
+
+  .deck[data-slot="live"] {
+    position: relative !important;
+    z-index: 2 !important;
+  }
+
+  .deck[data-slot="cue"] {
+    position: absolute !important;
+    top: auto !important;
+    bottom: 0 !important;
+    opacity: 0.4 !important;
+    transform: translateY(28%) scale(0.62) !important;
+    transform-origin: top left !important;
+    pointer-events: none !important;
   }
 
   .deck > header {
@@ -1444,7 +1639,7 @@ main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-
   }
 
   .deck h2 {
-    font-size: clamp(36px, 10.5vw, 58px) !important;
+    font-size: clamp(34px, 10vw, 56px) !important;
     line-height: 0.9 !important;
   }
 
@@ -1466,12 +1661,6 @@ main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-
   .deck div[class*="select-none"] span[class*="font-display"],
   .deck [class*="drag-hint-bubble"] {
     font-size: clamp(13px, 3.6vw, 18px) !important;
-  }
-
-  /* Restore proper vertical mobile dual-deck stacking */
-  .deck[data-slot="cue"] {
-    opacity: 0.45 !important;
-    transform: translateY(calc(100cqh - 62%)) scale(0.64) !important;
   }
 
   main > div[class*="border-y-2"] {
@@ -1503,53 +1692,60 @@ main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-
     font-size: clamp(22px, 6.2vw, 30px) !important;
     border-radius: 16px !important;
   }
+}
 
-  #audify-control-pills-container {
-    margin-right: 4px !important;
-    gap: 4px !important;
-    flex-shrink: 0 !important;
-  }
-
-  #audify-eq-btn {
-    height: 32px !important;
-    padding: 0 8px !important;
-    font-size: 11px !important;
-    gap: 4px !important;
-  }
-
-  main > div.relative.z-30.flex div.ml-auto button.tabular-nums {
-    font-size: 12px !important;
-    padding: 4px 10px !important;
-    gap: 5px !important;
-    border-width: 1.5px !important;
-  }
-
-  main > div.relative.z-30.flex div.ml-auto button:not(.tabular-nums):not(#audify-eq-btn) {
-    width: 34px !important;
-    height: 34px !important;
-    min-width: 34px !important;
-    padding: 0 !important;
-  }
-
-  main > div.relative.z-30.flex div.ml-auto {
-    gap: 6px !important;
-    flex-shrink: 0 !important;
+@media (max-width: 767px) and (max-height: 700px) {
+  .deck[data-slot="cue"] {
+    display: none !important;
   }
 }
 
+/* Ultra-Narrow 320px–380px Header Protection */
+@media (max-width: 380px) {
+  main:has(.deck) > div.relative.z-30.flex > span.text-lime,
+  main[data-paused] > div.relative.z-30.flex > span.text-lime,
+  header span.text-lime {
+    font-size: 22px !important;
+  }
+  #audify-eq-btn {
+    padding: 0 7px !important;
+    font-size: 10px !important;
+    gap: 4px !important;
+  }
+  #audify-mini-spectrum-canvas {
+    width: 20px !important;
+    height: 10px !important;
+  }
+  main > div.relative.z-30.flex div.ml-auto button.tabular-nums {
+    font-size: 10.5px !important;
+    padding: 4px 7px !important;
+  }
+}
 
 /* ============================================================================
-   Audify Unified Top Utility Dock & Mobile Viewport Smoothness Overrides
+   Audify Unified Top Utility Dock, DJ Mode Bar & Likes Portal Clearance
    ============================================================================ */
-body.audify-dock-active main {
+#audify-dj-mode-bar {
+  max-width: 100vw;
+  box-sizing: border-box;
+}
+@media (max-width: 768px) {
+  #audify-dj-mode-bar button {
+    min-height: 38px !important;
+  }
+}
+
+body.audify-dock-active main,
+body:has(#audify-dj-mode-bar) main,
+body:has(.audify-likes-portal) main {
   padding-top: calc(58px + env(safe-area-inset-top, 0px)) !important;
   scroll-padding-bottom: 120px;
 }
 body.audify-dock-active main:not([data-paused]) {
-  padding-bottom: 160px !important;
+  padding-bottom: calc(160px + env(safe-area-inset-bottom, 0px)) !important;
 }
 body.audify-dock-active main:not([data-paused]) footer {
-  margin-bottom: 76px !important;
+  margin-bottom: calc(76px + env(safe-area-inset-bottom, 0px)) !important;
 }
 @media (max-width: 640px) {
   body.audify-dock-active main:not([data-paused]) > section > button.fixed {
@@ -1559,18 +1755,17 @@ body.audify-dock-active main:not([data-paused]) footer {
   }
 }
 @media (max-width: 768px) {
+  body.audify-dock-active main,
+  body:has(#audify-dj-mode-bar) main,
+  body:has(.audify-likes-portal) main {
+    padding-top: calc(62px + env(safe-area-inset-top, 0px)) !important;
+  }
   body.audify-dock-active main[data-paused] {
     min-height: 100dvh !important;
     height: auto !important;
     overflow-y: auto !important;
     overflow-x: clip !important;
-    padding-bottom: 32px !important;
-  }
-  .audify-pill-btn,
-  .audify-artist-sheet,
-  #audify-songchange-badge {
-    backdrop-filter: blur(8px) !important;
-    -webkit-backdrop-filter: blur(8px) !important;
+    padding-bottom: max(96px, calc(74px + env(safe-area-inset-bottom, 16px))) !important;
   }
 }
 
@@ -1580,8 +1775,9 @@ body.audify-dock-active main:not([data-paused]) footer {
 .audify-likes-portal {
   position: fixed;
   top: max(6px, env(safe-area-inset-top, 6px));
-  right: 12px;
+  right: max(12px, env(safe-area-inset-right, 12px));
   bottom: auto;
+  max-width: calc(100vw - 24px);
   z-index: 9000;
   display: flex;
   align-items: center;
@@ -1591,31 +1787,43 @@ body.audify-dock-active main:not([data-paused]) footer {
 }
 .audify-likes-portal.is-wizard {
   top: max(6px, env(safe-area-inset-top, 6px));
-  right: 12px;
+  right: max(12px, env(safe-area-inset-right, 12px));
   bottom: auto;
 }
 .audify-likes-portal > button {
   pointer-events: auto;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 @media (max-width: 640px) {
   .audify-likes-portal,
   .audify-likes-portal.is-wizard {
     top: max(6px, env(safe-area-inset-top, 6px));
-    right: 10px;
+    right: max(10px, env(safe-area-inset-right, 10px));
     bottom: auto;
     gap: 5px;
   }
   .audify-like-pill,
   .audify-liked-header-pill {
     font-size: 11px !important;
-    padding: 6px 10px !important;
+    min-height: 38px !important;
+    padding: 0 10px !important;
+  }
+}
+@media (max-width: 380px) {
+  .audify-like-pill,
+  .audify-liked-header-pill {
+    font-size: 10px !important;
+    padding: 0 8px !important;
   }
 }
 .audify-like-pill,
 .audify-liked-header-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  min-height: 38px;
   border-radius: 9999px;
   border: 2px solid rgba(255, 255, 255, 0.25);
   background: rgba(5, 5, 7, 0.86);
@@ -1630,19 +1838,22 @@ body.audify-dock-active main:not([data-paused]) footer {
   padding: 7px 14px;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
-  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s, background-color 0.2s, color 0.2s;
+  transition: scale 0.16s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s, background-color 0.2s, color 0.2s;
 }
-.audify-like-pill:hover,
-.audify-liked-header-pill:hover,
-.audify-liked-wizard-pill:hover {
-  border-color: rgba(255, 255, 255, 0.6);
-  color: #ffffff;
+@media (hover: hover) and (pointer: fine) {
+  .audify-like-pill:hover,
+  .audify-liked-header-pill:hover,
+  .audify-liked-wizard-pill:hover {
+    border-color: rgba(255, 255, 255, 0.6);
+    color: #ffffff;
+  }
 }
 .audify-like-pill:active,
 .audify-liked-header-pill:active,
 .audify-liked-wizard-pill:active {
-  transform: scale(0.95);
+  scale: 0.95;
 }
 .audify-like-pill.is-liked {
   background: #c8ff00;
@@ -1650,8 +1861,13 @@ body.audify-dock-active main:not([data-paused]) footer {
   color: #050507;
 }
 .audify-liked-wizard-pill {
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
   font-size: 14px;
   padding: 5px 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 @media (max-width: 640px) {
   .audify-like-pill,
@@ -1669,6 +1885,9 @@ body.audify-dock-active main:not([data-paused]) footer {
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  padding: max(12px, env(safe-area-inset-top, 12px)) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
+  overscroll-behavior: contain;
   background: rgba(5, 5, 7, 0.78);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
@@ -1676,7 +1895,7 @@ body.audify-dock-active main:not([data-paused]) footer {
 @media (min-width: 768px) {
   .audify-liked-backdrop {
     align-items: center;
-    padding: 20px;
+    padding: max(20px, env(safe-area-inset-top, 20px)) max(20px, env(safe-area-inset-right, 20px)) max(20px, env(safe-area-inset-bottom, 20px)) max(20px, env(safe-area-inset-left, 20px));
   }
 }
 .audify-liked-dialog {
@@ -1684,13 +1903,17 @@ body.audify-dock-active main:not([data-paused]) footer {
   flex-direction: column;
   width: 100%;
   max-width: 720px;
-  max-height: 88dvh;
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: #050507;
   border: 2px solid rgba(255, 255, 255, 0.15);
   border-radius: 28px 28px 0 0;
-  padding: 20px 20px 24px;
+  padding: 20px 20px max(24px, env(safe-area-inset-bottom, 24px));
   color: #ffffff;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+  box-sizing: border-box;
 }
 @media (min-width: 768px) {
   .audify-liked-dialog {
@@ -1711,6 +1934,7 @@ body.audify-dock-active main:not([data-paused]) footer {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: #ffffff;
+  overflow-wrap: anywhere;
 }
 .audify-liked-count {
   color: #c8ff00;
@@ -1721,8 +1945,13 @@ body.audify-dock-active main:not([data-paused]) footer {
   color: rgba(255, 255, 255, 0.55);
 }
 .audify-liked-close {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 9999px;
   border: 2px solid rgba(255, 255, 255, 0.25);
   background: transparent;
@@ -1731,9 +1960,11 @@ body.audify-dock-active main:not([data-paused]) footer {
   cursor: pointer;
   flex-shrink: 0;
 }
-.audify-liked-close:hover {
-  border-color: #ffffff;
-  color: #ffffff;
+@media (hover: hover) and (pointer: fine) {
+  .audify-liked-close:hover {
+    border-color: #ffffff;
+    color: #ffffff;
+  }
 }
 .audify-liked-user {
   display: flex;
@@ -1786,7 +2017,9 @@ body.audify-dock-active main:not([data-paused]) footer {
 .audify-liked-btn-google {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  min-height: 40px;
   border-radius: 9999px;
   border: 2px solid #ffffff;
   background: #ffffff;
@@ -1799,6 +2032,10 @@ body.audify-dock-active main:not([data-paused]) footer {
   cursor: pointer;
 }
 .audify-liked-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
   border-radius: 9999px;
   border: 2px solid rgba(255, 255, 255, 0.25);
   background: transparent;
@@ -1807,7 +2044,7 @@ body.audify-dock-active main:not([data-paused]) footer {
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  padding: 6px 12px;
+  padding: 6px 14px;
   cursor: pointer;
 }
 .audify-liked-actions {
@@ -1815,6 +2052,7 @@ body.audify-dock-active main:not([data-paused]) footer {
 }
 .audify-liked-btn-lime {
   width: 100%;
+  min-height: 44px;
   border-radius: 9999px;
   border: 2px solid #c8ff00;
   background: #c8ff00;
@@ -1825,10 +2063,10 @@ body.audify-dock-active main:not([data-paused]) footer {
   text-transform: uppercase;
   padding: 12px 20px;
   cursor: pointer;
-  transition: transform 0.15s ease;
+  transition: scale 0.15s ease;
 }
 .audify-liked-btn-lime:active {
-  transform: scale(0.98);
+  scale: 0.98;
 }
 .audify-liked-btn-lime:disabled {
   opacity: 0.4;
@@ -1837,6 +2075,8 @@ body.audify-dock-active main:not([data-paused]) footer {
 .audify-liked-list {
   margin-top: 14px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   flex: 1;
   min-height: 120px;
   display: flex;
@@ -1881,8 +2121,13 @@ body.audify-dock-active main:not([data-paused]) footer {
 }
 .audify-liked-btn-play-one,
 .audify-liked-btn-remove {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 9999px;
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: transparent;
@@ -1891,13 +2136,15 @@ body.audify-dock-active main:not([data-paused]) footer {
   cursor: pointer;
   flex-shrink: 0;
 }
-.audify-liked-btn-play-one:hover {
-  border-color: #c8ff00;
-  color: #c8ff00;
-}
-.audify-liked-btn-remove:hover {
-  border-color: #ff4d4d;
-  color: #ff4d4d;
+@media (hover: hover) and (pointer: fine) {
+  .audify-liked-btn-play-one:hover {
+    border-color: #c8ff00;
+    color: #c8ff00;
+  }
+  .audify-liked-btn-remove:hover {
+    border-color: #ff4d4d;
+    color: #ff4d4d;
+  }
 }
 .audify-liked-empty {
   text-align: center;
@@ -1918,7 +2165,7 @@ body.audify-dock-active main:not([data-paused]) footer {
 .audify-likes-toast {
   position: fixed;
   left: 50%;
-  top: 24px;
+  top: max(24px, env(safe-area-inset-top, 24px));
   transform: translate(-50%, -16px);
   z-index: 999999;
   padding: 10px 18px;
@@ -1932,7 +2179,7 @@ body.audify-dock-active main:not([data-paused]) footer {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.2s ease, transform 0.2s ease;
-  max-width: 90vw;
+  max-width: min(90vw, calc(100vw - 24px));
   text-align: center;
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.7);
 }
@@ -1954,9 +2201,10 @@ body.audify-dock-active main:not([data-paused]) footer {
   border: 1px solid rgba(255, 255, 255, 0.2);
   background: rgba(255, 255, 255, 0.05);
   color: #ffffff;
-  font-size: 14px;
-  padding: 9px 12px;
+  font-size: 16px;
+  padding: 10px 12px;
   outline: none;
+  box-sizing: border-box;
 }
 .audify-profile-input:focus {
   border-color: #c8ff00;
@@ -2033,17 +2281,23 @@ body.audify-dock-active main:not([data-paused]) footer {
   background: rgba(0, 0, 0, 0.75);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  padding: 16px;
+  padding: max(16px, env(safe-area-inset-top, 16px)) max(16px, env(safe-area-inset-right, 16px)) max(16px, env(safe-area-inset-bottom, 16px)) max(16px, env(safe-area-inset-left, 16px));
+  overscroll-behavior: contain;
+  box-sizing: border-box;
 }
 
 .audify-google-dialog {
   position: relative;
   width: 100%;
   max-width: 440px;
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   border-radius: 28px;
   background: #1f1f1f;
   border: 1px solid #3c4043;
-  padding: 32px 28px 24px;
+  padding: 28px 24px 22px;
   color: #e3e3e3;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
@@ -2082,12 +2336,15 @@ body.audify-dock-active main:not([data-paused]) footer {
   margin-bottom: 16px;
   max-height: 260px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .audify-google-account-item {
   display: flex;
   align-items: center;
   gap: 14px;
+  min-height: 44px;
   padding: 10px 14px;
   border-radius: 16px;
   cursor: pointer;
@@ -2099,8 +2356,10 @@ body.audify-dock-active main:not([data-paused]) footer {
   box-sizing: border-box;
 }
 
-.audify-google-account-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+@media (hover: hover) and (pointer: fine) {
+  .audify-google-account-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
 }
 
 .audify-google-account-item.is-selected {
@@ -2164,6 +2423,7 @@ body.audify-dock-active main:not([data-paused]) footer {
   display: flex;
   align-items: center;
   gap: 14px;
+  min-height: 44px;
   padding: 12px 14px;
   border-radius: 16px;
   cursor: pointer;
@@ -2179,9 +2439,11 @@ body.audify-dock-active main:not([data-paused]) footer {
   box-sizing: border-box;
 }
 
-.audify-google-add-row:hover {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: #8ab4f8;
+@media (hover: hover) and (pointer: fine) {
+  .audify-google-add-row:hover {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: #8ab4f8;
+  }
 }
 
 .audify-google-add-form {
@@ -2201,7 +2463,7 @@ body.audify-dock-active main:not([data-paused]) footer {
   border: 1px solid #3c4043;
   border-radius: 12px;
   padding: 10px 14px;
-  font-size: 14px;
+  font-size: 16px;
   color: #ffffff;
   outline: none;
   box-sizing: border-box;
@@ -2238,14 +2500,11 @@ body.audify-dock-active main:not([data-paused]) footer {
   font-size: 14px;
   font-weight: 500;
   border: none;
+  min-height: 40px;
   padding: 9px 18px;
   border-radius: 9999px;
   cursor: pointer;
   transition: background 0.15s ease;
-}
-
-.audify-google-btn-cancel:hover {
-  background: rgba(255, 255, 255, 0.08);
 }
 
 .audify-google-btn-continue {
@@ -2254,17 +2513,71 @@ body.audify-dock-active main:not([data-paused]) footer {
   font-size: 14px;
   font-weight: 500;
   border: none;
+  min-height: 40px;
   padding: 10px 24px;
   border-radius: 9999px;
   cursor: pointer;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  transition: background 0.15s ease, transform 0.1s ease;
+  transition: background 0.15s ease, scale 0.1s ease;
 }
 
-.audify-google-btn-continue:hover {
-  background: #185abc;
+@media (hover: hover) and (pointer: fine) {
+  .audify-google-btn-cancel:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .audify-google-btn-continue:hover {
+    background: #185abc;
+  }
 }
 
 .audify-google-btn-continue:active {
-  transform: scale(0.97);
+  scale: 0.97;
+}
+
+/* ==========================================================================
+   Comprehensive Reduced Motion Accessibility Support
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  .audify-artist-spinner,
+  .animate-pulse,
+  .drag-hint-bubble,
+  .audify-google-dialog,
+  #audify-rgb-aurora-border,
+  #audify-rgb-aurora-border * {
+    animation: none !important;
+  }
+  .audify-artist-modal,
+  .audify-artist-sheet,
+  .audify-artist-lang-btn,
+  .audify-artist-close-btn,
+  .audify-artist-subcat-pill,
+  .audify-artist-input,
+  .audify-artist-card,
+  .audify-artist-avatar,
+  .audify-artist-play-btn,
+  .audify-artist-view-btn,
+  .audify-btn-primary,
+  .audify-btn-secondary,
+  .audify-profile-track-card,
+  .audify-profile-song-row,
+  .audify-profile-row-play,
+  .audify-pill-btn,
+  .squeeze,
+  .audify-like-pill,
+  .audify-liked-header-pill,
+  .audify-liked-wizard-pill,
+  .audify-liked-btn-lime,
+  .audify-likes-toast,
+  .audify-google-account-item,
+  .audify-google-add-row,
+  .audify-google-btn-cancel,
+  .audify-google-btn-continue,
+  #audify-songchange-badge,
+  .naux-players,
+  .naux-players iframe,
+  .deck,
+  main > div[class*="gap-[2vw]"] button {
+    transition-duration: 0.01ms !important;
+    animation: none !important;
+  }
 }

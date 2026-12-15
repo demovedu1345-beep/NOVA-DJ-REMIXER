@@ -73,54 +73,66 @@ export function resolveTrackCapabilities(track) {
   };
 }
 
-export async function fetchAuthorizedBackgroundSet({ limit = 25, genre = '' } = {}) {
-  const cacheKey = `bg:${genre}:${limit}`;
+export async function fetchAuthorizedBackgroundSet({ limit = 25, genre = '', vibe = '' } = {}) {
+  const cleanGenre = String(genre || '').trim();
+  const cleanVibe = String(vibe || '').trim();
+  const cacheKey = `bg:${cleanGenre}:${cleanVibe}:${limit}`;
   const cached = audiusSearchCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     return cached.data;
   }
 
-  const url = genre
-    ? `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(genre)}&app_name=AudifyDJ&limit=${limit}`
-    : `https://discoveryprovider.audius.co/v1/tracks/trending?app_name=AudifyDJ&limit=${limit}`;
-
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 6000);
-  try {
-    const res = await fetch(url, { signal: ac.signal });
-    clearTimeout(timer);
-    if (!res.ok) return [];
-    const json = await res.json();
-    const tracks = (json?.data || [])
-      .filter((t) => t?.id && t?.is_streamable !== false && Number(t.duration) > 30)
-      .map((t, idx) => ({
-        song_id: `audius-${t.id}`,
-        title: String(t.title || 'Audius Track').slice(0, 120),
-        artist: String(t.user?.name || 'Audius Artist').slice(0, 100),
-        audioUrl: `https://discoveryprovider.audius.co/v1/tracks/${t.id}/stream?app_name=AudifyDJ`,
-        artworkUrl: t.artwork?.['480x480'] || t.artwork?.['150x150'] || null,
-        youtube_ids: [],
-        duration_sec: Number(t.duration) || 180,
-        entry_sec: 0,
-        exit_sec: Number(t.duration) || 180,
-        play_full: true,
-        language: 'audius',
-        subtype: genre || 'background-ready',
-        energy: 8,
-        style: 'background-ready',
-        capabilities: {
-          provider: 'audius',
-          foreground: true,
-          background: true,
-          seeking: true,
-          timestampCompatible: true,
-        },
-        heat: Array.from({ length: 100 }, (_, i) => +(0.5 + 0.4 * Math.sin((i + idx) / 10)).toFixed(3)),
-      }));
-    audiusSearchCache.set(cacheKey, { ts: Date.now(), data: tracks });
-    return tracks;
-  } catch {
-    clearTimeout(timer);
-    return [];
+  const candidateUrls = [];
+  if (cleanGenre) {
+    candidateUrls.push(`https://discoveryprovider.audius.co/v1/tracks/trending?genre=${encodeURIComponent(cleanGenre)}&app_name=AudifyDJ&limit=${limit}`);
+    candidateUrls.push(`https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(cleanGenre)}&app_name=AudifyDJ&limit=${limit}`);
+  } else if (cleanVibe) {
+    candidateUrls.push(`https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(cleanVibe)}&app_name=AudifyDJ&limit=${limit}`);
+    candidateUrls.push(`https://discoveryprovider.audius.co/v1/tracks/trending?app_name=AudifyDJ&limit=${limit}`);
+  } else {
+    candidateUrls.push(`https://discoveryprovider.audius.co/v1/tracks/trending?app_name=AudifyDJ&limit=${limit}`);
   }
+
+  let tracks = [];
+  for (const url of candidateUrls) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 6000);
+    try {
+      const res = await fetch(url, { signal: ac.signal });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const json = await res.json();
+      tracks = (json?.data || [])
+        .filter((t) => t?.id && t?.is_streamable !== false && Number(t.duration) > 30)
+        .map((t, idx) => ({
+          song_id: `audius-${t.id}`,
+          title: String(t.title || 'Audius Track').slice(0, 120),
+          artist: String(t.user?.name || 'Audius Artist').slice(0, 100),
+          audioUrl: `https://discoveryprovider.audius.co/v1/tracks/${t.id}/stream?app_name=AudifyDJ`,
+          artworkUrl: t.artwork?.['480x480'] || t.artwork?.['150x150'] || null,
+          youtube_ids: [],
+          duration_sec: Number(t.duration) || 180,
+          entry_sec: 0,
+          exit_sec: Number(t.duration) || 180,
+          play_full: true,
+          language: 'audius',
+          subtype: cleanGenre || cleanVibe || 'background-ready',
+          energy: 8,
+          style: 'background-ready',
+          capabilities: {
+            provider: 'audius',
+            foreground: true,
+            background: true,
+            seeking: true,
+            timestampCompatible: true,
+          },
+          heat: Array.from({ length: 100 }, (_, i) => +(0.5 + 0.4 * Math.sin((i + idx) / 10)).toFixed(3)),
+        }));
+      if (tracks.length > 0) break;
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+  audiusSearchCache.set(cacheKey, { ts: Date.now(), data: tracks });
+  return tracks;
 }

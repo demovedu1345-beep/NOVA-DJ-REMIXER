@@ -3,7 +3,26 @@ import { CURATED_CATEGORIES_DB } from './_lib/curated-songs-db.js';
 import { ARTISTS_DB, getArtistProfile } from './_lib/artists-db.js';
 import { fetchAuthorizedBackgroundSet, resolveTrackCapabilities } from './_lib/capability-resolver.js';
 
+function slugToSubtype(slug) {
+  return String(slug || '').replace(/^(?:tamil-telugu|haryanvi-bhojpuri|[a-z]+)-/, '');
+}
+
+function computeArtistTotals() {
+  const sumSongs = (pool) => {
+    const items = Array.isArray(pool) ? pool : Object.values(pool || {});
+    return items.reduce((acc, art) => acc + ((art?.songs || []).length), 0);
+  };
+  const hindiArtists = sumSongs(ARTISTS_DB?.hindi);
+  const englishArtists = sumSongs(ARTISTS_DB?.english);
+  return {
+    artists: hindiArtists + englishArtists,
+    hindiArtists,
+    englishArtists,
+  };
+}
+
 function computeMasterCounts() {
+  const artTotals = computeArtistTotals();
   const counts = {
     "language": 0,
     "language:punjabi": 0,
@@ -17,14 +36,14 @@ function computeMasterCounts() {
     "language:haryanvi-bhojpuri": 0,
     "hindi": 0,
     "english": 0,
-    "artists": 500,
-    "hindi:artists": 500,
-    "english:artists": 500
+    "artists": artTotals.artists,
+    "hindi:artists": artTotals.hindiArtists,
+    "english:artists": artTotals.englishArtists
   };
 
   for (const [k, cat] of Object.entries(CURATED_CATEGORIES_DB)) {
     const lang = cat.lang || 'hindi';
-    const sub = k.replace(/^[a-z]+-/, '');
+    const sub = slugToSubtype(k);
     const c = (cat.songs || []).length;
     counts[k] = c;
     if (lang === 'hindi') {
@@ -61,10 +80,6 @@ function computeMasterCounts() {
 
 const MASTER_COUNTS = computeMasterCounts();
 
-function slugToSubtype(slug) {
-  return slug.replace(/^[a-z]+-/, '');
-}
-
 function slugMatchesSubtype(slug, subtype, requestedLangs = []) {
   const isFull = subtype.includes(':');
   const [lang, bareSub] = isFull ? subtype.split(':') : [null, subtype];
@@ -75,11 +90,11 @@ function slugMatchesSubtype(slug, subtype, requestedLangs = []) {
     if (b === 'punjabi') return s.startsWith('punjabi');
     if (b === 'marathi') return s.startsWith('marathi');
     if (b === 'gujarati') return s.startsWith('gujarati');
-    if (b === 'tamil-telugu') return s.startsWith('tamil-telugu');
+    if (b === 'tamil-telugu' || b === 'tamil' || b === 'telugu') return s.startsWith('tamil-telugu');
     if (b === 'kannada') return s.startsWith('kannada');
     if (b === 'marwadi') return s.startsWith('marwadi');
     if (b === 'odia') return s.startsWith('odia');
-    if (b === 'haryanvi-bhojpuri' || b === 'bhojpuri-haryanvi') return s.startsWith('haryanvi-bhojpuri');
+    if (b === 'haryanvi-bhojpuri' || b === 'bhojpuri-haryanvi' || b === 'haryanvi' || b === 'bhojpuri') return s.startsWith('haryanvi-bhojpuri');
     return false;
   }
 
@@ -92,11 +107,20 @@ function slugMatchesSubtype(slug, subtype, requestedLangs = []) {
     if (s === `english-${b}` || (b === 'rock' && (s === 'english-rock' || s === 'english-classicrock'))) return true;
     return false;
   }
+  if (lang === 'tamil-telugu' || lang === 'tamil' || lang === 'telugu') {
+    return s === `tamil-telugu-${b}` || s.startsWith('tamil-telugu') && b === 'all';
+  }
+  if (lang === 'haryanvi-bhojpuri' || lang === 'haryanvi' || lang === 'bhojpuri') {
+    return s === `haryanvi-bhojpuri-${b}` || s.startsWith('haryanvi-bhojpuri') && b === 'all';
+  }
+  if (lang) {
+    if (s === `${lang}-${b}`) return true;
+  }
 
-  // If requested languages filter is active, respect it
+  // If requested languages filter is active, respect it (only enforce strict single-language lock when no companion language is selected)
   if (requestedLangs && requestedLangs.length > 0) {
-    const onlyEnglish = requestedLangs.includes('english') && !requestedLangs.includes('hindi') && !requestedLangs.includes('language');
-    const onlyHindi = requestedLangs.includes('hindi') && !requestedLangs.includes('english') && !requestedLangs.includes('language') && !requestedLangs.includes('odia') && !requestedLangs.includes('south') && !requestedLangs.includes('punjabi');
+    const onlyEnglish = requestedLangs.every(l => l === 'english');
+    const onlyHindi = requestedLangs.every(l => l === 'hindi');
     if (onlyEnglish && !s.startsWith('english')) return false;
     if (onlyHindi && (s.startsWith('english') || s.startsWith('odia') || s.startsWith('punjabi') || s.startsWith('tamil-telugu') || s.startsWith('kannada') || s.startsWith('marathi') || s.startsWith('gujarati') || s.startsWith('marwadi') || s.startsWith('haryanvi-bhojpuri'))) return false;
   }
@@ -111,6 +135,8 @@ function slugMatchesSubtype(slug, subtype, requestedLangs = []) {
   if (b === 'garba' && s === 'gujarati-garba') return true;
   if (b === 'kuthu' && s === 'tamil-telugu-kuthu') return true;
   if (b === 'mass' && s === 'tamil-telugu-mass') return true;
+  if ((b === 'tamil' || b === 'telugu') && s.startsWith('tamil-telugu')) return true;
+  if ((b === 'haryanvi' || b === 'bhojpuri') && s.startsWith('haryanvi-bhojpuri')) return true;
   if (b === 'desi-beats' && s === 'haryanvi-bhojpuri-desi-beats') return true;
 
   return s.endsWith(`-${b}`) || s === b;
@@ -118,8 +144,8 @@ function slugMatchesSubtype(slug, subtype, requestedLangs = []) {
 
 function catMatchesLang(catLang, requestedLangs) {
   const cl = (catLang || '').toLowerCase();
-  const onlyHindi = requestedLangs.includes('hindi') && !requestedLangs.includes('english') && !requestedLangs.includes('language') && !requestedLangs.includes('odia') && !requestedLangs.includes('south') && !requestedLangs.includes('punjabi') && !requestedLangs.includes('marathi') && !requestedLangs.includes('gujarati') && !requestedLangs.includes('kannada') && !requestedLangs.includes('marwadi') && !requestedLangs.includes('bhojpuri') && !requestedLangs.includes('haryanvi');
-  const onlyEnglish = requestedLangs.includes('english') && !requestedLangs.includes('hindi') && !requestedLangs.includes('language');
+  const onlyHindi = requestedLangs.length > 0 && requestedLangs.every(l => l === 'hindi');
+  const onlyEnglish = requestedLangs.length > 0 && requestedLangs.every(l => l === 'english');
   if (onlyHindi) return cl === 'hindi';
   if (onlyEnglish) return cl === 'english';
 
@@ -230,10 +256,12 @@ function buildSetFromCuratedDb(body) {
       const [gLang, gSub] = inputGenre.split(':');
       if (gLang && !requestedLangs.includes(gLang)) requestedLangs.push(gLang);
       if (gSub && !requestedSubtypes.includes(inputGenre)) requestedSubtypes.push(inputGenre, gSub);
-    } else if (inputGenre.startsWith('hindi-') || inputGenre.startsWith('english-') || inputGenre.startsWith('punjabi-') || inputGenre.startsWith('gujarati-') || inputGenre.startsWith('marathi-') || inputGenre.startsWith('kannada-') || inputGenre.startsWith('odia-') || inputGenre.startsWith('marwadi-') || inputGenre.startsWith('tamil-telugu-') || inputGenre.startsWith('haryanvi-bhojpuri-')) {
-      const gLang = inputGenre.split('-')[0];
-      const gSub = inputGenre.slice(gLang.length + 1);
-      const mappedLang = gLang === 'tamil' ? 'tamil-telugu' : gLang;
+    } else if (inputGenre.startsWith('tamil-telugu-') || inputGenre.startsWith('haryanvi-bhojpuri-') || inputGenre.startsWith('hindi-') || inputGenre.startsWith('english-') || inputGenre.startsWith('punjabi-') || inputGenre.startsWith('gujarati-') || inputGenre.startsWith('marathi-') || inputGenre.startsWith('kannada-') || inputGenre.startsWith('odia-') || inputGenre.startsWith('marwadi-')) {
+      const multiPrefix = inputGenre.startsWith('tamil-telugu-')
+        ? 'tamil-telugu'
+        : (inputGenre.startsWith('haryanvi-bhojpuri-') ? 'haryanvi-bhojpuri' : inputGenre.split('-')[0]);
+      const gSub = inputGenre.slice(multiPrefix.length + 1);
+      const mappedLang = multiPrefix;
       if (!requestedLangs.includes(mappedLang)) requestedLangs.push(mappedLang);
       if (!requestedSubtypes.includes(inputGenre)) requestedSubtypes.push(inputGenre, `${mappedLang}:${gSub}`, gSub);
     } else if (['hindi', 'english', 'punjabi', 'marathi', 'gujarati', 'kannada', 'odia', 'marwadi', 'bhojpuri', 'haryanvi', 'tamil', 'telugu', 'south', 'regional', 'language'].includes(inputGenre)) {
@@ -421,8 +449,8 @@ function buildSetFromCuratedDb(body) {
   const seenVideos = new Set();
   const cues = [];
 
-  const isStrictEnglish = requestedLangs.includes('english') && !requestedLangs.includes('hindi') && !requestedLangs.includes('language');
-  const isStrictHindi = requestedLangs.includes('hindi') && !requestedLangs.includes('english') && !requestedLangs.includes('language') && !requestedLangs.includes('odia') && !requestedLangs.includes('south') && !requestedLangs.includes('punjabi');
+  const isStrictEnglish = requestedLangs.length > 0 && requestedLangs.every(l => l === 'english');
+  const isStrictHindi = requestedLangs.length > 0 && requestedLangs.every(l => l === 'hindi');
 
   const collectFromPool = (pool, ignoreExcluded = false) => {
     for (const { song: s, cat } of pool) {
@@ -492,10 +520,17 @@ export default async function handler(req, res) {
     let body = {};
     try {
       body = await readJsonBody(req);
-    } catch {}
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err?.message || 'Invalid JSON body' });
+    }
 
     if (body?.backgroundOnly === true || body?.mode === 'background') {
-      const bgCues = await fetchAuthorizedBackgroundSet({ limit: 30, genre: String(body?.genre || '') });
+      const count = Math.max(1, Math.min(100, Number(body?.count) || 30));
+      const bgCues = await fetchAuthorizedBackgroundSet({
+        limit: count,
+        genre: String(body?.genre || ''),
+        vibe: String(body?.vibe || ''),
+      });
       return sendJson(res, 200, {
         cues: bgCues,
         fillers: [],

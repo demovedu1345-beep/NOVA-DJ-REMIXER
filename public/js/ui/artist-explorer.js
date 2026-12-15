@@ -22,6 +22,9 @@
   let activeArtistProfile = null;
   let cachedArtists = { hindi: [], english: [] };
   let cachedSubcategories = { hindi: [], english: [] };
+  let uiEpoch = 0;
+  let searchTimer = null;
+  let prevBodyOverflow = null;
 
   // -------------------------------------------------------------
   // Helpers
@@ -104,6 +107,18 @@
 
       // Close explorer modal so user can see playback
       closeExplorer();
+
+      // Pause background HTML5 audio playback cleanly before starting curated playback
+      try {
+        if (window.__audifyPlayback && typeof window.__audifyPlayback.pause === 'function') {
+          window.__audifyPlayback.pause();
+        }
+      } catch (_) {}
+
+      // Register cues for knownCue / PlayNext history
+      try {
+        window.__registerAudifyCues?.(cues);
+      } catch (_) {}
 
       // Launch high-frequency volume guard
       if (window.launchAudifyVolumeGuard) {
@@ -195,6 +210,7 @@
     const langBtns = explorerOverlay.querySelectorAll('.audify-artist-lang-btn');
     langBtns.forEach(btn => {
       btn.addEventListener('click', () => {
+        clearTimeout(searchTimer);
         langBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         currentLang = btn.dataset.lang;
@@ -206,13 +222,22 @@
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !explorerOverlay.classList.contains('hidden')) {
-        if (activeArtistProfile) {
-          activeArtistProfile = null;
-          renderBrowseView();
-        } else {
-          closeExplorer();
-        }
+      if (e.key !== 'Escape' || explorerOverlay.classList.contains('hidden')) return;
+      const myZ = parseInt(getComputedStyle(explorerOverlay).zIndex, 10) || 10000;
+      const occluding = [
+        document.querySelector('.audify-google-backdrop'),
+        document.querySelector('.audify-liked-backdrop'),
+        document.querySelector('#audify-eq-overlay.open'),
+        document.querySelector('#audify-bg-dj-panel.open'),
+      ].filter(Boolean).some((el) => (parseInt(getComputedStyle(el).zIndex, 10) || 0) >= myZ);
+      if (occluding) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (activeArtistProfile) {
+        activeArtistProfile = null;
+        renderBrowseView();
+      } else {
+        closeExplorer();
       }
     });
   }
@@ -220,133 +245,176 @@
   // -------------------------------------------------------------
   // Render: Artist Browse View
   // -------------------------------------------------------------
-  async function renderBrowseView() {
-    const container = document.getElementById('audify-artist-content');
-    if (!container) return;
+  function ensureBrowseShell(container) {
+    let shell = container.querySelector('#audify-artist-browse-shell');
+    if (shell) return shell;
 
     container.innerHTML = `
-      <div class="audify-artist-loading">
-        <div class="audify-artist-spinner"></div>
-        <span>Loading verified artist catalogues...</span>
+      <div id="audify-artist-browse-shell">
+        <div id="audify-artist-subcats-slot" class="audify-artist-subcats-bar"></div>
+
+        <div class="audify-artist-search-bar">
+          <div class="audify-artist-input-wrap">
+            <span class="audify-artist-search-icon">🔍</span>
+            <input
+              type="text"
+              id="audify-artist-search-input"
+              class="audify-artist-input"
+              placeholder="Search artists, songs or vibes..."
+              value="${escapeHtml(currentSearchQuery)}"
+            />
+            <button id="audify-artist-clear-search" class="audify-artist-clear-btn" style="${currentSearchQuery ? '' : 'display:none'}">✕</button>
+          </div>
+          <div id="audify-artist-count-badge" class="audify-artist-count-badge">
+            <span>LOADING...</span>
+          </div>
+        </div>
+
+        <div id="audify-artist-grid-slot"></div>
       </div>
     `;
 
-    const data = await fetchArtists(currentLang, currentSubcategory, currentSearchQuery);
-    const artists = data.artists || [];
-    const subcats = data.subcategories || [];
+    shell = container.querySelector('#audify-artist-browse-shell');
+    const searchInput = shell.querySelector('#audify-artist-search-input');
+    const clearBtn = shell.querySelector('#audify-artist-clear-search');
 
-    let html = `
-      <!-- Subcategory Tabs Bar -->
-      <div class="audify-artist-subcats-bar">
-        ${subcats.map(sub => `
-          <button class="audify-artist-subcat-pill ${sub.id === currentSubcategory ? 'active' : ''}" data-sub="${sub.id}">
-            ${escapeHtml(sub.label)}
-          </button>
-        `).join('')}
-      </div>
-
-      <!-- Search & Status Bar -->
-      <div class="audify-artist-search-bar">
-        <div class="audify-artist-input-wrap">
-          <span class="audify-artist-search-icon">🔍</span>
-          <input
-            type="text"
-            id="audify-artist-search-input"
-            class="audify-artist-input"
-            placeholder="Search artists, songs or vibes..."
-            value="${escapeHtml(currentSearchQuery)}"
-          />
-          ${currentSearchQuery ? `<button id="audify-artist-clear-search" class="audify-artist-clear-btn">✕</button>` : ''}
-        </div>
-        <div class="audify-artist-count-badge">
-          <span>${artists.length} ARTISTS READY</span>
-        </div>
-      </div>
-
-      <!-- Artists Grid -->
-      <div class="audify-artist-grid">
-        ${artists.length === 0 ? `
-          <div class="audify-artist-empty">
-            <span class="text-4xl">🎵</span>
-            <h3>No artists found</h3>
-            <p>Try searching for a different mood, genre or artist name.</p>
-          </div>
-        ` : artists.map(a => `
-          <div class="audify-artist-card" data-artist="${a.id}">
-            <div class="audify-artist-avatar-wrap">
-              <img src="${a.image}" alt="${escapeHtml(a.name)}" class="audify-artist-avatar" loading="lazy" />
-              ${a.verified ? `<span class="audify-artist-check" title="Verified Artist">✓</span>` : ''}
-            </div>
-
-            <div class="audify-artist-info">
-              <h4 class="audify-artist-name">${escapeHtml(a.name)}</h4>
-              <span class="audify-artist-meta">${a.songsCount} SONGS · ${escapeHtml(a.country)}</span>
-
-              <div class="audify-artist-tags">
-                ${(a.subcategories || []).slice(0, 3).map(tag => `
-                  <span class="audify-artist-tag">${escapeHtml(tag)}</span>
-                `).join('')}
-              </div>
-            </div>
-
-            <div class="audify-artist-card-actions">
-              <button class="audify-artist-play-btn squeeze" data-artist="${a.id}" title="Play All Songs">
-                ▶ PLAY ALL
-              </button>
-              <button class="audify-artist-view-btn squeeze" data-artist="${a.id}">
-                PROFILE
-              </button>
-            </div>
-          </div>
-        `).join('')}
-      </div>
-    `;
-
-    container.innerHTML = html;
-
-    // Attach subcategory click events
-    container.querySelectorAll('.audify-artist-subcat-pill').forEach(btn => {
-      btn.addEventListener('click', () => {
-        currentSubcategory = btn.dataset.sub;
-        renderBrowseView();
-      });
-    });
-
-    // Attach search input events
-    const searchInput = document.getElementById('audify-artist-search-input');
     if (searchInput) {
       searchInput.addEventListener('input', (e) => {
         currentSearchQuery = e.target.value;
-        // Debounce search
-        clearTimeout(searchInput._timer);
-        searchInput._timer = setTimeout(() => {
+        if (clearBtn) clearBtn.style.display = currentSearchQuery ? '' : 'none';
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
           renderBrowseView();
         }, 300);
       });
     }
 
-    const clearBtn = document.getElementById('audify-artist-clear-search');
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
+        clearTimeout(searchTimer);
         currentSearchQuery = '';
+        if (searchInput) {
+          searchInput.value = '';
+          searchInput.focus();
+        }
+        clearBtn.style.display = 'none';
         renderBrowseView();
       });
     }
 
-    // Attach card actions
-    container.querySelectorAll('.audify-artist-play-btn').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        playArtistTracks(btn.dataset.artist, currentLang, false);
-      });
-    });
+    return shell;
+  }
 
-    container.querySelectorAll('.audify-artist-view-btn, .audify-artist-card').forEach(el => {
-      el.addEventListener('click', () => {
-        const artistId = el.dataset.artist;
-        if (artistId) openArtistProfile(artistId);
+  async function renderBrowseView() {
+    const container = document.getElementById('audify-artist-content');
+    if (!container) return;
+
+    const epoch = ++uiEpoch;
+    const shell = ensureBrowseShell(container);
+    const searchInput = shell.querySelector('#audify-artist-search-input');
+    const clearBtn = shell.querySelector('#audify-artist-clear-search');
+    if (searchInput && document.activeElement !== searchInput) {
+      searchInput.value = currentSearchQuery;
+    }
+    if (clearBtn) {
+      clearBtn.style.display = currentSearchQuery ? '' : 'none';
+    }
+
+    const gridSlot = shell.querySelector('#audify-artist-grid-slot');
+    if (gridSlot) {
+      gridSlot.innerHTML = `
+        <div class="audify-artist-loading">
+          <div class="audify-artist-spinner"></div>
+          <span>Loading verified artist catalogues...</span>
+        </div>
+      `;
+    }
+
+    const data = await fetchArtists(currentLang, currentSubcategory, currentSearchQuery);
+    if (epoch !== uiEpoch || !explorerOverlay || explorerOverlay.classList.contains('hidden')) return;
+
+    const artists = data.artists || [];
+    const subcats = data.subcategories || [];
+
+    const subcatsSlot = shell.querySelector('#audify-artist-subcats-slot');
+    if (subcatsSlot) {
+      subcatsSlot.innerHTML = subcats.map(sub => `
+        <button class="audify-artist-subcat-pill ${sub.id === currentSubcategory ? 'active' : ''}" data-sub="${escapeHtml(sub.id)}">
+          ${escapeHtml(sub.label)}
+        </button>
+      `).join('');
+
+      subcatsSlot.querySelectorAll('.audify-artist-subcat-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+          clearTimeout(searchTimer);
+          currentSubcategory = btn.dataset.sub;
+          renderBrowseView();
+        });
       });
-    });
+    }
+
+    const countBadge = shell.querySelector('#audify-artist-count-badge');
+    if (countBadge) {
+      countBadge.innerHTML = `<span>${artists.length} ARTISTS READY</span>`;
+    }
+
+    if (gridSlot) {
+      gridSlot.innerHTML = `
+        <div class="audify-artist-grid">
+          ${artists.length === 0 ? `
+            <div class="audify-artist-empty">
+              <span class="text-4xl">🎵</span>
+              <h3>No artists found</h3>
+              <p>Try searching for a different mood, genre or artist name.</p>
+            </div>
+          ` : artists.map(a => `
+            <div class="audify-artist-card" data-artist="${escapeHtml(a.id)}">
+              <div class="audify-artist-avatar-wrap">
+                <img src="${escapeHtml(a.image || '')}" alt="${escapeHtml(a.name)}" class="audify-artist-avatar" loading="lazy" />
+                ${a.verified ? `<span class="audify-artist-check" title="Verified Artist">✓</span>` : ''}
+              </div>
+
+              <div class="audify-artist-info">
+                <h4 class="audify-artist-name">${escapeHtml(a.name)}</h4>
+                <span class="audify-artist-meta">${Number(a.songsCount) || 0} SONGS · ${escapeHtml(a.country || '')}</span>
+
+                <div class="audify-artist-tags">
+                  ${(a.subcategories || []).slice(0, 3).map(tag => `
+                    <span class="audify-artist-tag">${escapeHtml(tag)}</span>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="audify-artist-card-actions">
+                <button class="audify-artist-play-btn squeeze" data-artist="${escapeHtml(a.id)}" title="Play All Songs">
+                  ▶ PLAY ALL
+                </button>
+                <button class="audify-artist-view-btn squeeze" data-artist="${escapeHtml(a.id)}">
+                  PROFILE
+                </button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+
+      gridSlot.querySelectorAll('.audify-artist-play-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          playArtistTracks(btn.dataset.artist, currentLang, false);
+        });
+      });
+
+      gridSlot.querySelectorAll('.audify-artist-view-btn, .audify-artist-card').forEach(el => {
+        el.addEventListener('click', (e) => {
+          if (el.classList.contains('audify-artist-view-btn')) {
+            e.stopPropagation();
+          }
+          const artistId = el.dataset.artist;
+          if (artistId) openArtistProfile(artistId);
+        });
+      });
+    }
   }
 
   // -------------------------------------------------------------
@@ -356,6 +424,9 @@
     const container = document.getElementById('audify-artist-content');
     if (!container) return;
 
+    clearTimeout(searchTimer);
+    const epoch = ++uiEpoch;
+
     container.innerHTML = `
       <div class="audify-artist-loading">
         <div class="audify-artist-spinner"></div>
@@ -364,6 +435,7 @@
     `;
 
     const artist = await fetchArtistFull(artistId, currentLang);
+    if (epoch !== uiEpoch || !explorerOverlay || explorerOverlay.classList.contains('hidden')) return;
     if (!artist) {
       renderBrowseView();
       return;
@@ -383,13 +455,13 @@
         <!-- Artist Hero Banner -->
         <div class="audify-profile-hero">
           <div class="audify-profile-avatar-wrap">
-            <img src="${artist.image}" alt="${escapeHtml(artist.name)}" class="audify-profile-avatar" />
+            <img src="${escapeHtml(artist.image || '')}" alt="${escapeHtml(artist.name)}" class="audify-profile-avatar" />
             ${artist.verified ? `<span class="audify-profile-verified-badge">✓ VERIFIED ARTIST</span>` : ''}
           </div>
 
           <div class="audify-profile-hero-details">
             <div class="audify-profile-tags">
-              ${(artist.subcategories || []).map(t => `<span class="audify-profile-tag">${escapeHtml(t.toUpperCase())}</span>`).join('')}
+              ${(artist.subcategories || []).map(t => `<span class="audify-profile-tag">${escapeHtml(String(t || '').toUpperCase())}</span>`).join('')}
             </div>
 
             <h1 class="audify-profile-name">${escapeHtml(artist.name)}</h1>
@@ -398,7 +470,7 @@
             <div class="audify-profile-stats">
               <span><strong>${songs.length}</strong> Playable Songs</span>
               <span>•</span>
-              <span><strong>${escapeHtml(artist.country)}</strong></span>
+              <span><strong>${escapeHtml(artist.country || '')}</strong></span>
               <span>•</span>
               <span>Official YouTube Cues</span>
             </div>
@@ -424,11 +496,11 @@
                 const entry = s.entrySec || 30;
                 const exit = s.exitSec || (entry + 40);
                 return `
-                  <div class="audify-profile-track-card" data-vid="${s.videoId}" data-id="${s.id}">
+                  <div class="audify-profile-track-card" data-vid="${escapeHtml(s.videoId || '')}" data-id="${escapeHtml(s.id || '')}">
                     <span class="audify-profile-track-num">0${idx + 1}</span>
                     <div class="audify-profile-track-info">
                       <span class="audify-profile-track-title">${escapeHtml(s.title)}</span>
-                      <span class="audify-profile-track-artist">${escapeHtml(s.artist)} · ${s.year || '2024'}</span>
+                      <span class="audify-profile-track-artist">${escapeHtml(s.artist)} · ${escapeHtml(s.year || '2024')}</span>
                     </div>
                     <span class="audify-profile-hook-badge">▶ ${fmtSec(entry)}–${fmtSec(exit)}</span>
                   </div>
@@ -450,14 +522,14 @@
               const entry = s.entrySec || 30;
               const exit = s.exitSec || (entry + 40);
               return `
-                <div class="audify-profile-song-row" data-vid="${s.videoId}" data-id="${s.id}">
+                <div class="audify-profile-song-row" data-vid="${escapeHtml(s.videoId || '')}" data-id="${escapeHtml(s.id || '')}">
                   <span class="audify-profile-row-idx">${idx + 1}</span>
                   <div class="audify-profile-row-info">
                     <span class="audify-profile-row-title">${escapeHtml(s.title)}</span>
-                    <span class="audify-profile-row-credits">${escapeHtml(s.artist)} · ${s.year || '2024'}</span>
+                    <span class="audify-profile-row-credits">${escapeHtml(s.artist)} · ${escapeHtml(s.year || '2024')}</span>
                   </div>
                   <span class="audify-profile-row-dur">${fmtSec(s.durationSec || 210)}</span>
-                  <button class="audify-profile-row-play squeeze" data-id="${s.id}">▶ PLAY</button>
+                  <button class="audify-profile-row-play squeeze" data-id="${escapeHtml(s.id || '')}">▶ PLAY</button>
                 </div>
               `;
             }).join('')}
@@ -484,7 +556,9 @@
 
     container.querySelectorAll('.audify-profile-track-card, .audify-profile-song-row').forEach(row => {
       row.addEventListener('click', () => {
-        const trackId = row.dataset.id || row.dataset.vid;
+        const rowId = row.dataset.id && row.dataset.id !== 'undefined' ? row.dataset.id : '';
+        const rowVid = row.dataset.vid && row.dataset.vid !== 'undefined' ? row.dataset.vid : '';
+        const trackId = rowId || rowVid || null;
         playArtistTracks(artist.id, currentLang, false, trackId);
       });
     });
@@ -493,8 +567,9 @@
   // -------------------------------------------------------------
   // Public Window API
   // -------------------------------------------------------------
-  function openExplorer(lang = 'hindi', subcategory = 'all') {
+  function openExplorer(lang = 'hindi', subcategory = 'all', { skipBrowse = false } = {}) {
     ensureExplorerDom();
+    clearTimeout(searchTimer);
     currentLang = lang;
     currentSubcategory = subcategory;
     activeArtistProfile = null;
@@ -505,22 +580,32 @@
       b.classList.toggle('active', b.dataset.lang === lang);
     });
 
+    if (explorerOverlay.classList.contains('hidden')) {
+      prevBodyOverflow = document.body.style.overflow;
+    }
     explorerOverlay.classList.remove('hidden');
     document.body.style.overflow = 'hidden';
-    renderBrowseView();
+    if (!skipBrowse) {
+      renderBrowseView();
+    }
   }
 
   function closeExplorer() {
+    clearTimeout(searchTimer);
+    uiEpoch++;
     if (explorerOverlay) {
       explorerOverlay.classList.add('hidden');
-      document.body.style.overflow = '';
+    }
+    if (prevBodyOverflow !== null) {
+      document.body.style.overflow = prevBodyOverflow;
+      prevBodyOverflow = null;
     }
   }
 
   window.openAudifyArtistExplorer = openExplorer;
   window.closeAudifyArtistExplorer = closeExplorer;
   window.openAudifyArtistProfile = (artistId, lang = 'hindi') => {
-    openExplorer(lang);
+    openExplorer(lang, 'all', { skipBrowse: true });
     openArtistProfile(artistId);
   };
   window.playAudifyArtistAll = (artistId, lang = 'hindi', shuffle = false) => {
@@ -590,10 +675,20 @@
       if (!target) return;
       const text = (target.textContent || '').trim();
       if (text.includes('Artists (All Singers)') || text === 'Artists') {
-        // Detect current language from page or default
-        const pageText = document.body.innerText || '';
-        const detectedLang = pageText.includes('English') ? 'english' : 'hindi';
-        openExplorer(detectedLang);
+        const ctxEl = target.closest('[data-parent-lang], [data-lang]');
+        let detectedLang = ctxEl?.dataset?.parentLang || ctxEl?.dataset?.lang || '';
+        if (!detectedLang) {
+          const sectionWrap = target.closest('div')?.parentElement;
+          const heading = sectionWrap?.querySelector('h3, h2')?.textContent || '';
+          if (/english/i.test(heading) || /english/i.test(text)) detectedLang = 'english';
+          else if (/hindi/i.test(heading) || /hindi/i.test(text)) detectedLang = 'hindi';
+        }
+        if (!detectedLang) {
+          const activeLangBtn = document.querySelector('[data-wizard-lang][aria-pressed="true"], [data-wizard-lang].bg-lime');
+          const activeId = activeLangBtn?.getAttribute('data-wizard-lang');
+          if (activeId === 'english' || activeId === 'hindi') detectedLang = activeId;
+        }
+        openExplorer(detectedLang || 'hindi');
       }
     });
   }

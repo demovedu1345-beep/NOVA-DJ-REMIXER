@@ -5,7 +5,18 @@
   "bundledWebRuntime": false,
   "server": {
     "androidScheme": "https",
-    "iosScheme": "https"
+    "iosScheme": "https",
+    "allowNavigation": [
+      "audify-ai-dj.vercel.app",
+      "*.vercel.app",
+      "*.naux.party",
+      "*.audius.co"
+    ]
+  },
+  "plugins": {
+    "AudifyAudio": {
+      "apiOrigin": "https://audify-ai-dj.vercel.app"
+    }
   },
   "android": {
     "allowMixedContent": false,

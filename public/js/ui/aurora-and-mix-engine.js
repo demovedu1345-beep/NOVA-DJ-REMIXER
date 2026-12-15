@@ -50,6 +50,7 @@
   uniform float uShockwave;
   uniform int uVisualMode;
   uniform float uBeatPulse;
+  uniform float uMobile;
   out vec4 fragColor;
 
   #define TAU 6.28318530718
@@ -215,7 +216,7 @@
     }
 
     vec3 col;
-    if (effAberration > 0.0008) {
+    if (effAberration > 0.0008 && (uMobile < 0.5 || uBeatPulse > 2.0)) {
       vec2 offset = vec2(effAberration, effAberration * 0.35);
       float rCh = evalAurora(field - offset, uv - offset * 0.5, bend, boost, t).r;
       float gCh = evalAurora(field, uv, bend, boost, t).g;
@@ -476,22 +477,157 @@
   }
 
   // -----------------------------------------------------------------------
-  // 3. WebGL2 Context & Canvas Attachment (Stacking Context: z-index 0)
+  // 3. WebGL2 Context & Resource Management (Optional; Non-WebGL runs regardless)
   // -----------------------------------------------------------------------
-  let canvas = document.getElementById('audify-aurora-canvas');
-  if (!canvas) {
-    canvas = document.createElement('canvas');
-    canvas.id = 'audify-aurora-canvas';
-  }
+  let canvas = null;
+  let gl = null;
+  let softProgram = null;
+  let softShader = null;
+  let softVao = null;
+  let curtainProgram = null;
+  let curtainShader = null;
+  let curtainVao = null;
+  let quadBuffer = null;
 
   function ensureCanvasAttached() {
-    if (!canvas.isConnected && document.body) {
+    if (canvas && !canvas.isConnected && document.body) {
       document.body.prepend(canvas);
     }
   }
-  ensureCanvasAttached();
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', ensureCanvasAttached);
+
+  function createShader(glCtx, type, source) {
+    const s = glCtx.createShader(type);
+    if (!s) return null;
+    glCtx.shaderSource(s, source);
+    glCtx.compileShader(s);
+    if (!glCtx.getShaderParameter(s, glCtx.COMPILE_STATUS)) {
+      console.error('[Audify Aurora Shader Error]', glCtx.getShaderInfoLog(s));
+      glCtx.deleteShader(s);
+      return null;
+    }
+    return s;
+  }
+
+  function createProgram(glCtx, vsSource, fsSource) {
+    const vs = createShader(glCtx, glCtx.VERTEX_SHADER, vsSource);
+    const fs = createShader(glCtx, glCtx.FRAGMENT_SHADER, fsSource);
+    if (!vs || !fs) {
+      if (vs) glCtx.deleteShader(vs);
+      if (fs) glCtx.deleteShader(fs);
+      return null;
+    }
+    const prog = glCtx.createProgram();
+    glCtx.attachShader(prog, vs);
+    glCtx.attachShader(prog, fs);
+    glCtx.linkProgram(prog);
+    glCtx.detachShader(prog, vs);
+    glCtx.detachShader(prog, fs);
+    glCtx.deleteShader(vs);
+    glCtx.deleteShader(fs);
+    if (!glCtx.getProgramParameter(prog, glCtx.LINK_STATUS)) {
+      console.error('[Audify Aurora Program Error]', glCtx.getProgramInfoLog(prog));
+      glCtx.deleteProgram(prog);
+      return null;
+    }
+    return prog;
+  }
+
+  function initWebGLResources() {
+    if (!gl || (gl.isContextLost && gl.isContextLost())) return;
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    softProgram = createProgram(gl, SOFT_VERTEX, SOFT_FRAGMENT);
+    softShader = null;
+    softVao = null;
+    if (softProgram) {
+      softVao = gl.createVertexArray();
+      softShader = {
+        program: softProgram,
+        uniforms: {
+          uResolution: gl.getUniformLocation(softProgram, 'uResolution'),
+          uFlow: gl.getUniformLocation(softProgram, 'uFlow'),
+          uHue: gl.getUniformLocation(softProgram, 'uHue'),
+          uScale: gl.getUniformLocation(softProgram, 'uScale'),
+          uBrightness: gl.getUniformLocation(softProgram, 'uBrightness'),
+          uColor1: gl.getUniformLocation(softProgram, 'uColor1'),
+          uColor2: gl.getUniformLocation(softProgram, 'uColor2'),
+          uNoiseFreq: gl.getUniformLocation(softProgram, 'uNoiseFreq'),
+          uNoiseAmp: gl.getUniformLocation(softProgram, 'uNoiseAmp'),
+          uBandHeight: gl.getUniformLocation(softProgram, 'uBandHeight'),
+          uBandSpread: gl.getUniformLocation(softProgram, 'uBandSpread'),
+          uOctaveDecay: gl.getUniformLocation(softProgram, 'uOctaveDecay'),
+          uLayerOffset: gl.getUniformLocation(softProgram, 'uLayerOffset'),
+          uShift: gl.getUniformLocation(softProgram, 'uShift'),
+          uCursor: gl.getUniformLocation(softProgram, 'uCursor'),
+          uPulses: gl.getUniformLocation(softProgram, 'uPulses'),
+          uSpectrum: gl.getUniformLocation(softProgram, 'uSpectrum'),
+          uTilt: gl.getUniformLocation(softProgram, 'uTilt'),
+          uIntro: gl.getUniformLocation(softProgram, 'uIntro'),
+          uLightMode: gl.getUniformLocation(softProgram, 'uLightMode'),
+          uOpacity: gl.getUniformLocation(softProgram, 'uOpacity'),
+          uAberration: gl.getUniformLocation(softProgram, 'uAberration'),
+          uShockwave: gl.getUniformLocation(softProgram, 'uShockwave'),
+          uVisualMode: gl.getUniformLocation(softProgram, 'uVisualMode'),
+          uBeatPulse: gl.getUniformLocation(softProgram, 'uBeatPulse'),
+          uMobile: gl.getUniformLocation(softProgram, 'uMobile')
+        }
+      };
+    }
+
+    curtainProgram = createProgram(gl, CURTAIN_VERTEX, CURTAIN_FRAGMENT);
+    curtainShader = null;
+    curtainVao = null;
+    quadBuffer = null;
+    if (curtainProgram) {
+      curtainVao = gl.createVertexArray();
+      gl.bindVertexArray(curtainVao);
+
+      quadBuffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 3, -1, -1, 3]),
+        gl.STATIC_DRAW
+      );
+
+      const aPos = gl.getAttribLocation(curtainProgram, 'aPosition');
+      gl.enableVertexAttribArray(aPos);
+      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+      gl.bindVertexArray(null);
+
+      curtainShader = {
+        program: curtainProgram,
+        uniforms: {
+          uResolution: gl.getUniformLocation(curtainProgram, 'uResolution'),
+          uTime: gl.getUniformLocation(curtainProgram, 'uTime'),
+          uStops: gl.getUniformLocation(curtainProgram, 'uStops'),
+          uStopCount: gl.getUniformLocation(curtainProgram, 'uStopCount'),
+          uAmplitude: gl.getUniformLocation(curtainProgram, 'uAmplitude'),
+          uBlend: gl.getUniformLocation(curtainProgram, 'uBlend'),
+          uHeight: gl.getUniformLocation(curtainProgram, 'uHeight'),
+          uScale: gl.getUniformLocation(curtainProgram, 'uScale'),
+          uGlow: gl.getUniformLocation(curtainProgram, 'uGlow'),
+          uBrightness: gl.getUniformLocation(curtainProgram, 'uBrightness'),
+          uLayers: gl.getUniformLocation(curtainProgram, 'uLayers'),
+          uFlip: gl.getUniformLocation(curtainProgram, 'uFlip'),
+          uPointer: gl.getUniformLocation(curtainProgram, 'uPointer'),
+          uReveal: gl.getUniformLocation(curtainProgram, 'uReveal'),
+          uOpacity: gl.getUniformLocation(curtainProgram, 'uOpacity'),
+          uLightMode: gl.getUniformLocation(curtainProgram, 'uLightMode'),
+          uAberration: gl.getUniformLocation(curtainProgram, 'uAberration'),
+          uShockwave: gl.getUniformLocation(curtainProgram, 'uShockwave'),
+          uVisualMode: gl.getUniformLocation(curtainProgram, 'uVisualMode'),
+          uBeatPulse: gl.getUniformLocation(curtainProgram, 'uBeatPulse')
+        }
+      };
+    }
+  }
+
+  canvas = document.getElementById('audify-aurora-canvas');
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    canvas.id = 'audify-aurora-canvas';
   }
   canvas.style.cssText = `
     position: fixed !important;
@@ -508,7 +644,7 @@
     transition: opacity 0.4s ease !important;
   `;
 
-  const gl = canvas.getContext('webgl2', {
+  gl = canvas.getContext('webgl2', {
     alpha: true,
     depth: false,
     stencil: false,
@@ -517,126 +653,15 @@
     preserveDrawingBuffer: false
   });
 
-  if (!gl) {
-    console.warn('[Audify Aurora] WebGL2 not supported on this browser.');
-    return;
-  }
-
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-
-  // Shader compilation helper
-  function createShader(gl, type, source) {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, source);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      console.error('[Audify Aurora Shader Error]', gl.getShaderInfoLog(s));
-      gl.deleteShader(s);
-      return null;
+  if (gl) {
+    ensureCanvasAttached();
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', ensureCanvasAttached);
     }
-    return s;
-  }
-
-  function createProgram(gl, vsSource, fsSource) {
-    const vs = createShader(gl, gl.VERTEX_SHADER, vsSource);
-    const fs = createShader(gl, gl.FRAGMENT_SHADER, fsSource);
-    if (!vs || !fs) return null;
-    const prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      console.error('[Audify Aurora Program Error]', gl.getProgramInfoLog(prog));
-      gl.deleteProgram(prog);
-      return null;
-    }
-    return prog;
-  }
-
-  // SoftAurora Program
-  const softProgram = createProgram(gl, SOFT_VERTEX, SOFT_FRAGMENT);
-  let softShader = null;
-  let softVao = null;
-  if (softProgram) {
-    softVao = gl.createVertexArray();
-    softShader = {
-      program: softProgram,
-      uniforms: {
-        uResolution: gl.getUniformLocation(softProgram, 'uResolution'),
-        uFlow: gl.getUniformLocation(softProgram, 'uFlow'),
-        uHue: gl.getUniformLocation(softProgram, 'uHue'),
-        uScale: gl.getUniformLocation(softProgram, 'uScale'),
-        uBrightness: gl.getUniformLocation(softProgram, 'uBrightness'),
-        uColor1: gl.getUniformLocation(softProgram, 'uColor1'),
-        uColor2: gl.getUniformLocation(softProgram, 'uColor2'),
-        uNoiseFreq: gl.getUniformLocation(softProgram, 'uNoiseFreq'),
-        uNoiseAmp: gl.getUniformLocation(softProgram, 'uNoiseAmp'),
-        uBandHeight: gl.getUniformLocation(softProgram, 'uBandHeight'),
-        uBandSpread: gl.getUniformLocation(softProgram, 'uBandSpread'),
-        uOctaveDecay: gl.getUniformLocation(softProgram, 'uOctaveDecay'),
-        uLayerOffset: gl.getUniformLocation(softProgram, 'uLayerOffset'),
-        uShift: gl.getUniformLocation(softProgram, 'uShift'),
-        uCursor: gl.getUniformLocation(softProgram, 'uCursor'),
-        uPulses: gl.getUniformLocation(softProgram, 'uPulses'),
-        uSpectrum: gl.getUniformLocation(softProgram, 'uSpectrum'),
-        uTilt: gl.getUniformLocation(softProgram, 'uTilt'),
-        uIntro: gl.getUniformLocation(softProgram, 'uIntro'),
-        uLightMode: gl.getUniformLocation(softProgram, 'uLightMode'),
-        uOpacity: gl.getUniformLocation(softProgram, 'uOpacity'),
-        uAberration: gl.getUniformLocation(softProgram, 'uAberration'),
-        uShockwave: gl.getUniformLocation(softProgram, 'uShockwave'),
-        uVisualMode: gl.getUniformLocation(softProgram, 'uVisualMode'),
-        uBeatPulse: gl.getUniformLocation(softProgram, 'uBeatPulse')
-      }
-    };
-  }
-
-  // Curtain Aurora Program
-  const curtainProgram = createProgram(gl, CURTAIN_VERTEX, CURTAIN_FRAGMENT);
-  let curtainShader = null;
-  let curtainVao = null;
-  if (curtainProgram) {
-    curtainVao = gl.createVertexArray();
-    gl.bindVertexArray(curtainVao);
-
-    const quadBuffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 3, -1, -1, 3]),
-      gl.STATIC_DRAW
-    );
-
-    const aPos = gl.getAttribLocation(curtainProgram, 'aPosition');
-    gl.enableVertexAttribArray(aPos);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-
-    curtainShader = {
-      program: curtainProgram,
-      uniforms: {
-        uResolution: gl.getUniformLocation(curtainProgram, 'uResolution'),
-        uTime: gl.getUniformLocation(curtainProgram, 'uTime'),
-        uStops: gl.getUniformLocation(curtainProgram, 'uStops'),
-        uStopCount: gl.getUniformLocation(curtainProgram, 'uStopCount'),
-        uAmplitude: gl.getUniformLocation(curtainProgram, 'uAmplitude'),
-        uBlend: gl.getUniformLocation(curtainProgram, 'uBlend'),
-        uHeight: gl.getUniformLocation(curtainProgram, 'uHeight'),
-        uScale: gl.getUniformLocation(curtainProgram, 'uScale'),
-        uGlow: gl.getUniformLocation(curtainProgram, 'uGlow'),
-        uBrightness: gl.getUniformLocation(curtainProgram, 'uBrightness'),
-        uLayers: gl.getUniformLocation(curtainProgram, 'uLayers'),
-        uFlip: gl.getUniformLocation(curtainProgram, 'uFlip'),
-        uPointer: gl.getUniformLocation(curtainProgram, 'uPointer'),
-        uReveal: gl.getUniformLocation(curtainProgram, 'uReveal'),
-        uOpacity: gl.getUniformLocation(curtainProgram, 'uOpacity'),
-        uLightMode: gl.getUniformLocation(curtainProgram, 'uLightMode'),
-        uAberration: gl.getUniformLocation(curtainProgram, 'uAberration'),
-        uShockwave: gl.getUniformLocation(curtainProgram, 'uShockwave'),
-        uVisualMode: gl.getUniformLocation(curtainProgram, 'uVisualMode'),
-        uBeatPulse: gl.getUniformLocation(curtainProgram, 'uBeatPulse')
-      }
-    };
+    initWebGLResources();
+  } else {
+    canvas.style.display = 'none';
+    console.warn('[Audify Aurora] WebGL2 not supported on this browser; running non-WebGL controls only.');
   }
 
   // -----------------------------------------------------------------------
@@ -877,440 +902,86 @@
   const AUTO_EFFECT_CYCLE = ['soft', 'curtain', 'fusion', 'vortex', 'chromatic-wave'];
 
   // -----------------------------------------------------------------------
-  // 5. Perimeter RGB Aurora Border, Shockwave & Toast Injection
+  // 5. Unified Perimeter RGB Aurora Border & HUD Delegation
+  //    (Owned exclusively by audify-rgb-aurora-border.js to avoid collisions)
   // -----------------------------------------------------------------------
-  function ensureBorderStyles() {
-    if (document.getElementById('audify-rgb-border-styles')) return;
-    const styleEl = document.createElement('style');
-    styleEl.id = 'audify-rgb-border-styles';
-    styleEl.textContent = `
-      :root {
-        --audify-border-gradient: ${AURORA_PATTERNS[0].borderGradient};
-        --audify-border-glow: ${AURORA_PATTERNS[0].ambientGlow};
-        --audify-laser-speed: ${AURORA_PATTERNS[0].laserSpeed};
-      }
-
-      /* Viewport Perimeter RGB Border Container */
-      #audify-rgb-aurora-border {
-        position: fixed !important;
-        inset: 0 !important;
-        pointer-events: none !important;
-        z-index: 10 !important;
-        overflow: hidden !important;
-      }
-
-      /* 4 Perimeter Laser Beams */
-      .audify-laser-beam {
-        position: absolute !important;
-        pointer-events: none !important;
-        opacity: 0.95 !important;
-        will-change: transform, opacity !important;
-      }
-
-      .audify-laser-top {
-        top: 0 !important;
-        left: 0 !important;
-        width: 200% !important;
-        height: 3px !important;
-        background: var(--audify-border-gradient) !important;
-        box-shadow: 0 0 16px var(--audify-border-glow), 0 0 32px var(--audify-border-glow) !important;
-        animation: audifyLaserSlideH var(--audify-laser-speed) linear infinite !important;
-      }
-
-      .audify-laser-bottom {
-        bottom: 0 !important;
-        left: -100% !important;
-        width: 200% !important;
-        height: 3px !important;
-        background: var(--audify-border-gradient) !important;
-        box-shadow: 0 0 16px var(--audify-border-glow), 0 0 32px var(--audify-border-glow) !important;
-        animation: audifyLaserSlideHReverse var(--audify-laser-speed) linear infinite !important;
-      }
-
-      .audify-laser-left {
-        top: -100% !important;
-        left: 0 !important;
-        width: 3px !important;
-        height: 200% !important;
-        background: var(--audify-border-gradient) !important;
-        box-shadow: 0 0 16px var(--audify-border-glow), 0 0 32px var(--audify-border-glow) !important;
-        animation: audifyLaserSlideVReverse var(--audify-laser-speed) linear infinite !important;
-      }
-
-      .audify-laser-right {
-        top: 0 !important;
-        right: 0 !important;
-        width: 3px !important;
-        height: 200% !important;
-        background: var(--audify-border-gradient) !important;
-        box-shadow: 0 0 16px var(--audify-border-glow), 0 0 32px var(--audify-border-glow) !important;
-        animation: audifyLaserSlideV var(--audify-laser-speed) linear infinite !important;
-      }
-
-      /* Ambient Inward Glow */
-      .audify-border-ambient {
-        position: absolute !important;
-        inset: 0 !important;
-        box-shadow: inset 0 0 45px var(--audify-border-glow), inset 0 0 90px rgba(0, 0, 0, 0.45) !important;
-        transition: box-shadow 0.6s cubic-bezier(0.16, 1, 0.3, 1) !important;
-        pointer-events: none !important;
-      }
-
-      /* 4 Glowing Corner Flares */
-      .audify-corner-flare {
-        position: absolute !important;
-        width: 18px !important;
-        height: 18px !important;
-        pointer-events: none !important;
-        filter: drop-shadow(0 0 10px var(--audify-border-glow)) !important;
-      }
-      .audify-corner-tl { top: 0 !important; left: 0 !important; border-top: 3px solid #ffffff; border-left: 3px solid #ffffff; }
-      .audify-corner-tr { top: 0 !important; right: 0 !important; border-top: 3px solid #ffffff; border-right: 3px solid #ffffff; }
-      .audify-corner-br { bottom: 0 !important; right: 0 !important; border-bottom: 3px solid #ffffff; border-right: 3px solid #ffffff; }
-      .audify-corner-bl { bottom: 0 !important; left: 0 !important; border-bottom: 3px solid #ffffff; border-left: 3px solid #ffffff; }
-
-      @keyframes audifyLaserSlideH {
-        0% { transform: translateX(0%); }
-        100% { transform: translateX(-50%); }
-      }
-      @keyframes audifyLaserSlideHReverse {
-        0% { transform: translateX(0%); }
-        100% { transform: translateX(50%); }
-      }
-      @keyframes audifyLaserSlideV {
-        0% { transform: translateY(0%); }
-        100% { transform: translateY(-50%); }
-      }
-      @keyframes audifyLaserSlideVReverse {
-        0% { transform: translateY(0%); }
-        100% { transform: translateY(50%); }
-      }
-
-      /* Full-Screen Song Change Explosion Shockwave */
-      #audify-shockwave-ring {
-        position: fixed !important;
-        top: 50% !important;
-        left: 50% !important;
-        width: 100vmax !important;
-        height: 100vmax !important;
-        margin-top: -50vmax !important;
-        margin-left: -50vmax !important;
-        border-radius: 50% !important;
-        border: 4px solid var(--audify-border-glow) !important;
-        box-shadow: 0 0 50px var(--audify-border-glow), inset 0 0 50px var(--audify-border-glow) !important;
-        pointer-events: none !important;
-        z-index: 12 !important;
-        opacity: 0 !important;
-        transform: scale(0.05) !important;
-      }
-
-      #audify-shockwave-ring.audify-shockwave-active {
-        animation: audifyShockwaveExpand 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-      }
-
-      @keyframes audifyShockwaveExpand {
-        0% {
-          opacity: 0.95;
-          transform: scale(0.05);
-          filter: blur(0px);
-        }
-        50% {
-          opacity: 0.6;
-          filter: blur(3px);
-        }
-        100% {
-          opacity: 0;
-          transform: scale(1.6);
-          filter: blur(16px);
-        }
-      }
-
-      /* Full-Screen Chromatic Aura Flash */
-      #audify-chromatic-flash {
-        position: fixed !important;
-        inset: 0 !important;
-        background: var(--audify-border-glow) !important;
-        mix-blend-mode: screen !important;
-        pointer-events: none !important;
-        z-index: 11 !important;
-        opacity: 0 !important;
-      }
-
-      #audify-chromatic-flash.audify-flash-active {
-        animation: audifyFlashFade 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-      }
-
-      @keyframes audifyFlashFade {
-        0% { opacity: 0.65; }
-        100% { opacity: 0; }
-      }
-
-      /* Floating Song Change HUD Toast Badge (bottom-right desktop / bottom-center mobile) */
-      #audify-songchange-badge {
-        position: fixed !important;
-        top: auto !important;
-        bottom: 20px !important;
-        right: 20px !important;
-        left: auto !important;
-        transform: translateY(20px) scale(0.92) !important;
-        z-index: 9999 !important;
-        display: flex !important;
-        align-items: center !important;
-        gap: 12px !important;
-        padding: 10px 20px !important;
-        background: rgba(8, 9, 12, 0.94) !important;
-        backdrop-filter: blur(12px) saturate(160%) !important;
-        -webkit-backdrop-filter: blur(12px) saturate(160%) !important;
-        border-radius: 9999px !important;
-        border: 1.5px solid rgba(255, 255, 255, 0.16) !important;
-        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75), 0 0 24px var(--audify-border-glow), inset 0 1px 1px rgba(255, 255, 255, 0.25) !important;
-        pointer-events: none !important;
-        opacity: 0 !important;
-        transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s ease !important;
-        max-width: min(460px, calc(100vw - 32px)) !important;
-      }
-
-      #audify-songchange-badge.audify-badge-show {
-        opacity: 1 !important;
-        transform: translateY(0) scale(1) !important;
-      }
-      @media (max-width: 640px) {
-        #audify-songchange-badge {
-          top: auto !important;
-          bottom: max(14px, env(safe-area-inset-bottom)) !important;
-          left: 50% !important;
-          right: auto !important;
-          transform: translate(-50%, 20px) scale(0.92) !important;
-        }
-        #audify-songchange-badge.audify-badge-show {
-          transform: translate(-50%, 0) scale(1) !important;
-        }
-      }
-
-      .audify-badge-icon {
-        font-size: 20px !important;
-        line-height: 1 !important;
-        animation: audifyBadgePulse 1.2s infinite ease-in-out !important;
-      }
-
-      @keyframes audifyBadgePulse {
-        0%, 100% { transform: scale(1); }
-        50% { transform: scale(1.2); }
-      }
-
-      .audify-badge-text {
-        display: flex !important;
-        flex-direction: column !important;
-        min-width: 0 !important;
-      }
-
-      .audify-badge-kicker {
-        font-family: var(--font-anton), 'Anton', sans-serif !important;
-        font-size: 10px !important;
-        letter-spacing: 0.12em !important;
-        text-transform: uppercase !important;
-        color: #c8ff00 !important;
-        line-height: 1 !important;
-      }
-
-      .audify-badge-title {
-        font-family: var(--font-anton), 'Anton', sans-serif !important;
-        font-size: 14px !important;
-        letter-spacing: 0.04em !important;
-        text-transform: uppercase !important;
-        color: #ffffff !important;
-        white-space: nowrap !important;
-        overflow: hidden !important;
-        text-overflow: ellipsis !important;
-        line-height: 1.2 !important;
-      }
-
-      .audify-badge-pattern {
-        font-size: 10px !important;
-        color: rgba(255, 255, 255, 0.6) !important;
-        letter-spacing: 0.05em !important;
-        text-transform: uppercase !important;
-        line-height: 1 !important;
-      }
-
-      /* Reactive Card Borders */
-      main button[class*="rounded-"],
-      main a[class*="rounded-"] {
-        transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-                    box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-                    border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
-      }
-      main button[class*="rounded-"]:hover,
-      main a[class*="rounded-"]:hover {
-        box-shadow: 0 0 18px var(--audify-border-glow), inset 0 1px 1px rgba(255, 255, 255, 0.2) !important;
-      }
-    `;
-    document.head.appendChild(styleEl);
-  }
-
-  function ensureBorderAttached() {
-    ensureBorderStyles();
-    if (!document.getElementById('audify-rgb-aurora-border')) {
-      const borderEl = document.createElement('div');
-      borderEl.id = 'audify-rgb-aurora-border';
-      borderEl.innerHTML = `
-        <div class="audify-laser-beam audify-laser-top"></div>
-        <div class="audify-laser-beam audify-laser-right"></div>
-        <div class="audify-laser-beam audify-laser-bottom"></div>
-        <div class="audify-laser-beam audify-laser-left"></div>
-        <div class="audify-border-ambient"></div>
-        <div class="audify-corner-flare audify-corner-tl"></div>
-        <div class="audify-corner-flare audify-corner-tr"></div>
-        <div class="audify-corner-flare audify-corner-br"></div>
-        <div class="audify-corner-flare audify-corner-bl"></div>
-      `;
-      document.body.appendChild(borderEl);
+  function syncBorderPattern(pattern, songInfo) {
+    if (window.__audifyBorderInstance?.onSongChange && songInfo) {
+      try {
+        window.__audifyBorderInstance.onSongChange({ ...songInfo, pattern });
+      } catch (_) {}
+      return;
     }
-
-    if (!document.getElementById('audify-shockwave-ring')) {
-      const shockwave = document.createElement('div');
-      shockwave.id = 'audify-shockwave-ring';
-      document.body.appendChild(shockwave);
-    }
-
-    if (!document.getElementById('audify-chromatic-flash')) {
-      const flash = document.createElement('div');
-      flash.id = 'audify-chromatic-flash';
-      document.body.appendChild(flash);
-    }
-
-    if (!document.getElementById('audify-songchange-badge')) {
-      const badge = document.createElement('div');
-      badge.id = 'audify-songchange-badge';
-      badge.innerHTML = `
-        <span class="audify-badge-icon">🌈</span>
-        <div class="audify-badge-text">
-          <div class="audify-badge-kicker">NOW PLAYING · AURORA RGB SYNC</div>
-          <div class="audify-badge-title" id="audify-badge-title-el">TAIWAN REMIX · LIVE</div>
-          <div class="audify-badge-pattern" id="audify-badge-pattern-el">AURORA: PRISMATIC RGB WAVE</div>
-        </div>
-      `;
-      document.body.appendChild(badge);
+    if (window.__audifyBorderInstance?.setPattern && pattern) {
+      try {
+        window.__audifyBorderInstance.setPattern(pattern);
+      } catch (_) {}
     }
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', ensureBorderAttached);
-  } else {
-    ensureBorderAttached();
+  let shockwaveTimer = 0;
+
+  // Dynamic reduced-motion & pause tracking (shared across WebGL & mini spectrum)
+  const reducedMotionMql = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  let isReducedMotion = Boolean(reducedMotionMql && reducedMotionMql.matches);
+  let isPaused = Boolean(document.querySelector('main[data-paused="true"]'));
+
+  let renderRafId = 0;
+  let needsStaticFrame = true;
+  let miniRafId = 0;
+  let miniStaticDrawn = false;
+
+  function scheduleRender() {
+    if (!gl || renderRafId || isContextLost || document.hidden) return;
+    if ((isReducedMotion || isPaused) && !needsStaticFrame) return;
+    renderRafId = requestAnimationFrame(render);
   }
 
-  // -----------------------------------------------------------------------
-  // 6. Interactive State, Beat Pulses & Motion Choreography
-  // -----------------------------------------------------------------------
-  let beatPulse = 1.0;
-  let flowVelocity = 1.0;
-  let flowSurgeTime = 0.0;
-  const mouse = { x: 0.5, y: 0.5, targetX: 0.5, targetY: 0.5, presence: 0 };
-  const pointer = { x: 0.5, y: 0.5, targetX: 0.5, targetY: 0.5, inside: false };
-  const curtainState = { px: 0, py: 0, reach: 0, clock: 0 };
-
-  // Pulse pool for zero GC churn in render loop
-  const PULSE_POOL_SIZE = MAX_PULSES;
-  const pulsePool = [];
-  for (let i = 0; i < PULSE_POOL_SIZE; i++) {
-    pulsePool.push({ x: 0, y: 0, age: 999.0, active: false });
-  }
-
-  function addPulse(x, y) {
-    let oldestIdx = 0;
-    let maxAge = -1;
-    let slot = -1;
-    for (let i = 0; i < PULSE_POOL_SIZE; i++) {
-      if (!pulsePool[i].active) {
-        slot = i;
-        break;
-      }
-      if (pulsePool[i].age > maxAge) {
-        maxAge = pulsePool[i].age;
-        oldestIdx = i;
+  function wakeRenderAndSpectrum(redrawStatic = true) {
+    if (redrawStatic) {
+      needsStaticFrame = true;
+      miniStaticDrawn = false;
+    }
+    if (!document.hidden) {
+      lastTime = performance.now();
+      scheduleRender();
+      if (typeof scheduleMiniSpectrum === 'function') {
+        scheduleMiniSpectrum();
       }
     }
-    if (slot === -1) slot = oldestIdx;
-    const p = pulsePool[slot];
-    p.x = x;
-    p.y = y;
-    p.age = 0.0;
-    p.active = true;
   }
 
-  const pulseData = new Float32Array(MAX_PULSES * 4);
-  const paletteBuffer = new Float32Array(MAX_STOPS * 3);
-
-  let flow = 0;
-  let hue = 0;
-  let lastTime = performance.now();
-  let trackCounter = 0;
+  if (reducedMotionMql) {
+    const onReducedMotionChange = (e) => {
+      isReducedMotion = Boolean(e.matches);
+      wakeRenderAndSpectrum(true);
+    };
+    if (typeof reducedMotionMql.addEventListener === 'function') {
+      reducedMotionMql.addEventListener('change', onReducedMotionChange);
+    } else if (typeof reducedMotionMql.addListener === 'function') {
+      reducedMotionMql.addListener(onReducedMotionChange);
+    }
+  }
 
   // Global Beat Pulse Trigger
   window.triggerAudifyBeatPulse = function (intensity = 1.8) {
     beatPulse = Math.max(beatPulse, intensity);
 
-    // Inject SoftAurora wave pulse along band (zero allocation via pool)
-    const aspect = canvas.width / Math.max(1, canvas.height);
+    const aspect = (canvas && canvas.width && canvas.height)
+      ? (canvas.width / Math.max(1, canvas.height))
+      : (window.innerWidth / Math.max(1, window.innerHeight));
     addPulse(
       (0.2 + 0.6 * Math.random()) * aspect,
       0.5 + (Math.random() - 0.5) * 0.15
     );
   };
 
-  // Helper to trigger full-screen shockwave and flash
-  function triggerSongChangeExplosion(pattern, songTitle) {
-    ensureBorderAttached();
-    const isActuallyPlaying = Boolean(
-      document.querySelector('main[data-paused], .deck[data-slot="live"]') ||
-      window.__audifyBgDj?.state?.isPlaying
-    );
-    const shockwave = document.getElementById('audify-shockwave-ring');
-    const flash = document.getElementById('audify-chromatic-flash');
-    const badge = document.getElementById('audify-songchange-badge');
-    if (!isActuallyPlaying) {
-      if (badge) badge.classList.remove('audify-badge-show');
-      return;
-    }
-
-    if (shockwave) {
-      shockwave.classList.remove('audify-shockwave-active');
-      void shockwave.offsetWidth;
-      shockwave.classList.add('audify-shockwave-active');
-    }
-
-    if (flash) {
-      flash.classList.remove('audify-flash-active');
-      void flash.offsetWidth;
-      flash.classList.add('audify-flash-active');
-    }
-
-    if (badge) {
-      const titleEl = document.getElementById('audify-badge-title-el');
-      const patternEl = document.getElementById('audify-badge-pattern-el');
-      const iconEl = badge.querySelector('.audify-badge-icon');
-      if (titleEl) titleEl.textContent = songTitle || ('TRACK #' + trackCounter);
-      if (patternEl) patternEl.textContent = 'AURORA: ' + pattern.name;
-      if (iconEl) iconEl.textContent = pattern.icon;
-
-      badge.classList.remove('audify-badge-show');
-      void badge.offsetWidth;
-      badge.classList.add('audify-badge-show');
-
-      if (window.__audify_badge_timer) clearTimeout(window.__audify_badge_timer);
-      window.__audify_badge_timer = setTimeout(() => {
-        badge.classList.remove('audify-badge-show');
-      }, 3000);
-    }
-  }
-
-  // Update CSS Variables for Active Pattern
   function updateBorderCssVariables(pattern) {
-    const root = document.documentElement;
-    root.style.setProperty('--audify-border-gradient', pattern.borderGradient);
-    root.style.setProperty('--audify-border-glow', pattern.ambientGlow);
-    root.style.setProperty('--audify-laser-speed', pattern.laserSpeed);
+    if (window.__audifyBorderInstance?.setPattern && pattern) {
+      try {
+        window.__audifyBorderInstance.setPattern(pattern);
+      } catch (_) {}
+    }
   }
 
   // Programmatic Palette/Pattern Selector
@@ -1328,6 +999,7 @@
       paletteTransition = 0.0;
       updateBorderCssVariables(AURORA_PATTERNS[targetIdx]);
       window.triggerAudifyBeatPulse(2.4);
+      wakeRenderAndSpectrum(true);
     }
   };
 
@@ -1343,22 +1015,16 @@
   // ========================================================
   // Mobile Volume Drop Protector & YouTube Audio Engine Guard
   // ========================================================
-  const isMobileEnvironment = () => {
-    if (typeof window === 'undefined') return false;
-    return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
-      window.innerWidth <= 768 ||
-      (navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent));
-  };
-
   let mobileVolumeGuardTimer = null;
 
   function enforceMobileMaxVolume() {
     try {
+      let live = null;
       // 1. Direct PlayerEngine inspection if exposed
       if (window.__nauxEngine) {
         const eng = window.__nauxEngine;
         eng.keepLiveAudible?.();
-        const live = eng.liveDeck?.();
+        live = eng.liveDeck?.();
         if (live?.player) {
           live.player.unMute?.();
           live.player.setVolume?.(100);
@@ -1383,16 +1049,12 @@
         });
       }
 
-      // 3. YouTube iframe postMessage commands
-      const iframes = document.querySelectorAll(
-        'iframe[id^="naux-deck"], .naux-players iframe, iframe[src*="youtube.com"]'
-      );
       // 3. Only call YT Player API on ready, live decks (raw postMessage to unready iframes crashes www-widgetapi.js)
-      if (liveDeck?.player && liveDeck.status === 'live' && typeof liveDeck.player.unMute === 'function') {
+      if (live?.player && live.status === 'live' && typeof live.player.unMute === 'function') {
         try {
-          if (!liveDeck.awaitingUnmuteGesture) {
-            liveDeck.player.unMute();
-            liveDeck.player.setVolume(100);
+          if (!live.awaitingUnmuteGesture) {
+            live.player.unMute();
+            live.player.setVolume(100);
           }
         } catch (_) {}
       }
@@ -1405,7 +1067,7 @@
           el.volume = 1.0;
         } catch (_) {}
       });
-    } catch (err) {
+    } catch (_) {
       // Fail-safe silent catch
     }
   }
@@ -1435,6 +1097,7 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
       launchMobileVolumeGuard(1500, 50);
+      wakeRenderAndSpectrum(true);
     }
   });
 
@@ -1447,30 +1110,30 @@
   let lastSongChangeTitle = '';
 
   window.onAudifySongChange = function (songInfo = {}) {
-    // Mobile Audio Protection: High-frequency guard against mobile volume drops
     launchMobileVolumeGuard(3000, 50);
     const rawTitle = typeof songInfo === 'string' ? songInfo : (songInfo?.title || '');
     const cleanTitle = (rawTitle || '').trim();
     const now = performance.now();
 
-    // Prevent double-triggering when multiple hooks (UI click, PlayerEngine startFade, MutationObserver)
-    // fire within 1500ms of each other during the same track handoff
     const isRecent = (now - lastSongChangeTimestamp) < 1500;
     const isPlaceholder = (t) => !t || t === 'Next Song' || t === 'Starting Set' || t === 'Preview Next Pattern';
     const isSameSongOrHandoff = isPlaceholder(cleanTitle) || isPlaceholder(lastSongChangeTitle) || cleanTitle === lastSongChangeTitle;
 
     if (isRecent && isSameSongOrHandoff && !songInfo?.force) {
-      // If we now received an actual track title (not placeholder 'Next Song'), update HUD badge title smoothly
       if (cleanTitle && !isPlaceholder(cleanTitle) && cleanTitle !== lastSongChangeTitle) {
         lastSongChangeTitle = cleanTitle;
-        const badgeTitle = document.getElementById('audify-badge-title-el');
-        if (badgeTitle) badgeTitle.textContent = cleanTitle;
+        if (window.__audifyBorderInstance?.updateBadgeTitle) {
+          window.__audifyBorderInstance.updateBadgeTitle(cleanTitle);
+        } else {
+          const badgeTitle = document.getElementById('audify-badge-title-el');
+          if (badgeTitle) badgeTitle.textContent = cleanTitle;
+        }
       }
       return;
     }
 
     lastSongChangeTimestamp = now;
-    if (cleanTitle && cleanTitle !== 'Next Song' && cleanTitle !== 'Starting Set' && cleanTitle !== 'Preview Next Pattern') {
+    if (cleanTitle && !isPlaceholder(cleanTitle)) {
       lastSongChangeTitle = cleanTitle;
     }
 
@@ -1478,36 +1141,34 @@
     const songTitle = cleanTitle || ('Track #' + trackCounter);
     console.log('[Audify Aurora Engine] Song transition choreography triggered:', songTitle);
 
-    // Advance to next pattern
     activePatternIdx = (activePatternIdx + 1) % AURORA_PATTERNS.length;
     targetPaletteIdx = activePatternIdx;
 
     const pattern = AURORA_PATTERNS[activePatternIdx];
-    updateBorderCssVariables(pattern);
 
-    // 1. Flow parameter sudden velocity kick (+8.0) and accelerated delta for 1.5s
     flow += 8.0;
     flowSurgeTime = 1.5;
     flowVelocity = 3.5;
 
-    // 2. BeatPulse surges to 3.2
     window.triggerAudifyBeatPulse(3.2);
 
-    // 3. Smooth palette transition with 1.2s ease-out curve
     paletteTransitionElapsed = 0.0;
     paletteTransition = 0.0;
 
-    // 4. Alternate effect in Auto mode ('soft' <-> 'curtain' <-> 'fusion')
     if (auroraMode === 'auto') {
       activeEffect = AUTO_EFFECT_CYCLE[trackCounter % AUTO_EFFECT_CYCLE.length];
       const label = document.getElementById('audify-aurora-label');
       if (label) label.textContent = getAuroraModeLabel(auroraMode);
     }
 
-    // Trigger full-screen visual effects
-    triggerSongChangeExplosion(pattern, songTitle);
+    syncBorderPattern(pattern, {
+      title: songTitle,
+      artist: typeof songInfo === 'object' ? songInfo.artist : '',
+      bpm: typeof songInfo === 'object' ? songInfo.bpm : ''
+    });
 
-    // Dispatch synchronized event for RGB Aurora borders and UI listeners
+    wakeRenderAndSpectrum(true);
+
     try {
       window.dispatchEvent(new CustomEvent('audify:palette-change', {
         detail: {
@@ -1531,27 +1192,17 @@
       trackInfo = { title: 'Next Track', force: true };
     }
 
-    // Force song change choreography and palette swap
     window.onAudifySongChange(trackInfo);
-
-    // Synchronize with RGB Aurora Border if separate module is mounted
-    if (window.__audifyBorderInstance?.onSongChange) {
-      try {
-        window.__audifyBorderInstance.onSongChange(trackInfo);
-      } catch (_) {}
-    }
-
     return AURORA_PATTERNS[activePatternIdx];
   }
   window.triggerAudifySongTransition = triggerAudifySongTransition;
 
   // Manual cycling of pattern anytime (Users / UI / Hotkeys)
-  window.audifyNextAuroraPattern = function (options = {}) {
+  window.audifyNextAuroraPattern = function () {
     activePatternIdx = (activePatternIdx + 1) % AURORA_PATTERNS.length;
     targetPaletteIdx = activePatternIdx;
 
     const pattern = AURORA_PATTERNS[activePatternIdx];
-    updateBorderCssVariables(pattern);
 
     flow += 8.0;
     flowSurgeTime = 1.5;
@@ -1562,7 +1213,8 @@
     window.triggerAudifyBeatPulse(2.6);
 
     const activeTitle = lastSongChangeTitle || ('Track #' + trackCounter);
-    triggerSongChangeExplosion(pattern, activeTitle);
+    syncBorderPattern(pattern, { title: activeTitle });
+    wakeRenderAndSpectrum(true);
 
     try {
       window.dispatchEvent(new CustomEvent('audify:palette-change', {
@@ -1579,15 +1231,22 @@
     return pattern;
   };
 
-  // High-Performance Track Title Observer (Zero Polling Lag, Zero Layout Reflow)
+  // High-Performance Track Title & Pause State Observers (Zero Polling Lag)
   let lastObservedTitle = '';
   let titleObserverScheduled = false;
 
   function checkTitleElement() {
     titleObserverScheduled = false;
+    const pausedMain = document.querySelector('main[data-paused="true"]');
+    const nextPaused = Boolean(pausedMain);
+    if (nextPaused !== isPaused) {
+      isPaused = nextPaused;
+      wakeRenderAndSpectrum(true);
+    }
+
     if (!document.querySelector('main[data-paused], .deck[data-slot="live"]')) {
       const b = document.getElementById('audify-songchange-badge');
-      if (b) b.classList.remove('audify-badge-show');
+      if (b) b.classList.remove('audify-badge-show', 'leaving');
       return;
     }
     const titleEl = document.querySelector(
@@ -1616,24 +1275,83 @@
     }
   }
 
-  // Lightweight fallback check (avoids continuous body-subtree MutationObserver overhead during timer ticks)
-  setInterval(scheduleTitleCheck, 2000);
+  // -----------------------------------------------------------------------
+  // 7. WebGL2 Resize & Main Render Loop (Only when WebGL2 context exists)
+  // -----------------------------------------------------------------------
+  let lastResizeW = 0;
+  let lastResizeH = 0;
+  let resizeTimer = null;
 
-  // Resize handler
-  function resize() {
+  function resize(force = false) {
+    if (!gl || !canvas) return;
     const w = window.innerWidth;
     const h = window.innerHeight;
-    // Performance optimization: Aurora is an atmospheric soft-blur ambient gradient.
-    // Capping internal WebGL buffer to 360px on phones / 640px on desktop with bilinear GPU filtering
-    // yields 100% silky smooth 60fps performance, zero dropped frames, and minimal battery/GPU load.
-    const maxW = (w <= 768) ? 220 : 640;
-    const targetW = Math.min(w, maxW);
+    const isMobile = w <= 768;
+
+    // Ignore minor height-only fluctuations from mobile URL-bar scroll
+    if (!force && isMobile && Math.abs(w - lastResizeW) < 4 && Math.abs(h - lastResizeH) < 96) {
+      return;
+    }
+    lastResizeW = w;
+    lastResizeH = h;
+
+    const dpr = isMobile ? Math.min(window.devicePixelRatio || 1, 1.5) : Math.min(window.devicePixelRatio || 1, 2);
+    const maxW = isMobile ? Math.round(240 * dpr) : 640;
+    const targetW = Math.max(1, Math.min(Math.round(w * dpr), maxW));
     const aspect = w / Math.max(1, h);
-    canvas.width = Math.max(1, targetW);
-    canvas.height = Math.max(1, Math.round(targetW / aspect));
+    const targetH = Math.max(1, Math.round(targetW / aspect));
+
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      needsStaticFrame = true;
+      if (!document.hidden) scheduleRender();
+    }
   }
-  window.addEventListener('resize', resize);
-  resize();
+
+  function throttledResize() {
+    if (resizeTimer) return;
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
+      resize(false);
+    }, 120);
+  }
+
+  let isContextLost = false;
+
+  if (gl) {
+    resize(true);
+    window.addEventListener('resize', throttledResize, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(throttledResize);
+      ro.observe(document.documentElement);
+    }
+
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      isContextLost = true;
+      if (renderRafId) {
+        cancelAnimationFrame(renderRafId);
+        renderRafId = 0;
+      }
+      softProgram = null;
+      softShader = null;
+      softVao = null;
+      curtainProgram = null;
+      curtainShader = null;
+      curtainVao = null;
+      quadBuffer = null;
+      console.warn('[Audify Aurora] WebGL context lost.');
+    });
+
+    canvas.addEventListener('webglcontextrestored', () => {
+      isContextLost = false;
+      initWebGLResources();
+      resize(true);
+      wakeRenderAndSpectrum(true);
+      console.log('[Audify Aurora] WebGL context restored.');
+    });
+  }
 
   // Mouse & Touch interaction across entire window
   window.addEventListener('pointermove', (e) => {
@@ -1643,10 +1361,12 @@
   }, { passive: true });
 
   window.addEventListener('pointerdown', (e) => {
-    const aspect = canvas.width / Math.max(1, canvas.height);
+    const aspect = (canvas && canvas.width && canvas.height)
+      ? (canvas.width / Math.max(1, canvas.height))
+      : (window.innerWidth / Math.max(1, window.innerHeight));
     addPulse(
-      (e.clientX / window.innerWidth) * aspect,
-      1 - e.clientY / window.innerHeight
+      (e.clientX / Math.max(1, window.innerWidth)) * aspect,
+      1 - e.clientY / Math.max(1, window.innerHeight)
     );
   }, { passive: true });
 
@@ -1654,78 +1374,45 @@
     pointer.inside = false;
   });
 
-  // -----------------------------------------------------------------------
-  // 7. Main WebGL2 Render Loop (Dual Shaders Orchestration)
-  // -----------------------------------------------------------------------
-  let isContextLost = false;
-  let borderContainerEl = null;
-  let lastBorderGlowPx = -1;
-  canvas.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault();
-    isContextLost = true;
-    console.warn('[Audify Aurora] WebGL context lost.');
-  });
-  canvas.addEventListener('webglcontextrestored', () => {
-    isContextLost = false;
-    console.log('[Audify Aurora] WebGL context restored.');
-  });
-
-  let lastWebglMobileDraw = 0;
-  const auroraReducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let auroraRenderedOnce = false;
-
   function render(now) {
-    requestAnimationFrame(render);
+    renderRafId = 0;
+    if (!gl) return;
     if (!canvas.isConnected) ensureCanvasAttached();
     if (isContextLost || (gl.isContextLost && gl.isContextLost())) return;
     if (document.hidden) {
       lastTime = now;
       return;
     }
-    if (auroraReducedMotion && auroraRenderedOnce) return;
-    const isMobileViewport = window.innerWidth <= 768;
-    if (isMobileViewport && (now - lastWebglMobileDraw) < 50) return;
-    lastWebglMobileDraw = now;
-    auroraRenderedOnce = true;
 
-    const dt = clamp((now - lastTime) / 1000 || 0, 0, 0.05);
+    const staticOnly = isReducedMotion || isPaused;
+    if (staticOnly && !needsStaticFrame) {
+      lastTime = now;
+      return;
+    }
+    needsStaticFrame = false;
+
+    const dt = staticOnly ? 0 : clamp((now - lastTime) / 1000 || 0, 0, 0.05);
     lastTime = now;
 
-    // Smooth beat decay & flow velocity: Crisp, snappy transient envelope for high-contrast beat sync
+    // Smooth beat decay & flow velocity
     beatPulse += (1.0 - beatPulse) * Math.min(1.0, dt * 14.0);
     flowVelocity += (1.0 - flowVelocity) * Math.min(1.0, dt * 4.0);
 
     // Real-Time Master DJ Beat Analyzer & Energy Modulation
-    const beatData = window.__audify_beat_analyzer ? window.__audify_beat_analyzer.update(dt, now) : null;
+    const beatData = (!staticOnly && window.__audify_beat_analyzer) ? window.__audify_beat_analyzer.update(dt, now) : null;
     if (beatData && beatData.beatEnergy > 0.05) {
       const kickImpulse = (beatData.rawKick || 0) * 1.8;
       const targetPulse = 1.0 + (beatData.beatEnergy + kickImpulse) * 1.45;
       beatPulse = Math.max(beatPulse, targetPulse);
     }
 
-    // Modulate GPU-composited opacity of #audify-rgb-aurora-border using beatPulse (zero shadow re-rasterization)
-    if (!borderContainerEl) {
-      borderContainerEl = document.getElementById('audify-rgb-aurora-border');
-      if (borderContainerEl) {
-        borderContainerEl.style.boxShadow = 'inset 0 0 18px var(--audify-border-glow), inset 0 0 36px rgba(0, 0, 0, 0.45)';
-        borderContainerEl.style.willChange = 'opacity';
-      }
-    }
-    if (borderContainerEl) {
-      const targetOp = Math.min(1.0, 0.72 + Math.max(0, beatPulse - 1.0) * 0.25);
-      const roundedOp = Math.round(targetOp * 50) / 50;
-      if (roundedOp !== lastBorderGlowPx) {
-        lastBorderGlowPx = roundedOp;
-        borderContainerEl.style.opacity = String(roundedOp);
-      }
-    }
-    if (window.__audifyBorderInstance?.onRenderFrame) {
+    if (!staticOnly && window.__audifyBorderInstance?.onRenderFrame) {
       window.__audifyBorderInstance.onRenderFrame(beatPulse, beatData);
     }
 
-    // Palette transition: 0.0 -> 1.0 over 1.2s using ease-out cubic curve (1 - (1-t)^3)
+    // Palette transition: 0.0 -> 1.0 over 1.2s using ease-out cubic curve
     if (paletteTransitionElapsed < PALETTE_TRANSITION_DURATION) {
-      paletteTransitionElapsed = Math.min(PALETTE_TRANSITION_DURATION, paletteTransitionElapsed + dt);
+      paletteTransitionElapsed = Math.min(PALETTE_TRANSITION_DURATION, paletteTransitionElapsed + (staticOnly ? PALETTE_TRANSITION_DURATION : dt));
       const t = paletteTransitionElapsed / PALETTE_TRANSITION_DURATION;
       const invT = 1.0 - t;
       paletteTransition = 1.0 - (invT * invT * invT);
@@ -1735,7 +1422,6 @@
       }
     }
 
-    // Accelerated delta calculation for 1.5s post-song-change surge
     let velocityMultiplier = 1.0;
     if (flowSurgeTime > 0.0) {
       flowSurgeTime = Math.max(0.0, flowSurgeTime - dt);
@@ -1743,13 +1429,11 @@
       velocityMultiplier = 1.0 + surgeRatio * 3.5;
     }
 
-    // Advance clocks with accelerated velocity
     const effectiveFlowVelocity = flowVelocity * velocityMultiplier;
     flow += dt * 0.7 * effectiveFlowVelocity * (0.8 + (beatPulse - 1.0) * 0.4);
     hue += dt * 0.25;
     curtainState.clock += dt * 0.65 * effectiveFlowVelocity * (0.8 + (beatPulse - 1.0) * 0.35);
 
-    // Mouse easing
     const mouseLerp = Math.min(1.0, dt * 3.5);
     mouse.targetX = pointer.x;
     mouse.targetY = pointer.y;
@@ -1778,9 +1462,28 @@
       pulseData[offset + 3] = p.age;
     }
 
+    // Compute shockwave progression ONCE per frame (fixes double dt update)
+    let shockwaveVal = 0.0;
+    if (!staticOnly) {
+      if (beatData && (beatData.rawKick > 0.72 || (beatData.barPhase < 0.04 && beatData.rawKick > 0.42))) {
+        if (shockwaveTimer <= 0) {
+          shockwaveTimer = 0.001;
+        }
+      }
+      if (shockwaveTimer > 0) {
+        shockwaveTimer += dt;
+        shockwaveVal = Math.min(1.0, shockwaveTimer / 0.65);
+        if (shockwaveVal >= 1.0) {
+          shockwaveTimer = 0.0;
+          shockwaveVal = 0.0;
+        }
+      }
+    }
+
+    const isMobileViewport = window.innerWidth <= 768;
     const activePal = PRECOMPUTED_PATTERNS[currentPaletteIdx];
     const targetPal = PRECOMPUTED_PATTERNS[targetPaletteIdx];
-    const aspect = canvas.width / canvas.height;
+    const aspect = canvas.width / Math.max(1, canvas.height);
 
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0, 0, 0, 0);
@@ -1793,9 +1496,11 @@
     } else if (whichEffect === 'chromatic-wave') {
       visualModeInt = 2;
     }
-    const aberration = beatPulse > 1.8 ? Math.min(0.05, (beatPulse - 1.8) * 0.028) : 0.0;
+    const aberration = (isMobileViewport && beatPulse <= 2.0)
+      ? 0.0
+      : (beatPulse > 1.8 ? Math.min(0.05, (beatPulse - 1.8) * 0.028) : 0.0);
 
-    // RENDER 1: SoftAurora Shader (Zero per-frame allocations)
+    // RENDER 1: SoftAurora Shader
     const isSoftActive = whichEffect === 'soft' || whichEffect === 'fusion' || whichEffect === 'vortex' || whichEffect === 'chromatic-wave';
     if (isSoftActive && softShader) {
       gl.useProgram(softShader.program);
@@ -1836,30 +1541,16 @@
       gl.uniform1f(u.uTilt, 0.0);
       gl.uniform3f(u.uIntro, 1.0, 1.0, 1.0);
       gl.uniform1f(u.uLightMode, 0.0);
-      // Audio Shockwave Progression
-      let shockwaveVal = 0.0;
-      if (beatData && (beatData.rawKick > 0.72 || (beatData.barPhase < 0.04 && beatData.rawKick > 0.42))) {
-        if (typeof shockwaveTimer === 'undefined' || shockwaveTimer <= 0) {
-          shockwaveTimer = 0.001;
-        }
-      }
-      if (typeof shockwaveTimer !== 'undefined' && shockwaveTimer > 0) {
-        shockwaveTimer += dt;
-        shockwaveVal = Math.min(1.0, shockwaveTimer / 0.65);
-        if (shockwaveVal >= 1.0) {
-          shockwaveTimer = 0.0;
-          shockwaveVal = 0.0;
-        }
-      }
       if (u.uShockwave) gl.uniform1f(u.uShockwave, shockwaveVal);
       gl.uniform1f(u.uAberration, aberration);
       gl.uniform1i(u.uVisualMode, visualModeInt);
       gl.uniform1f(u.uBeatPulse, beatPulse);
+      if (u.uMobile) gl.uniform1f(u.uMobile, isMobileViewport ? 1.0 : 0.0);
       gl.uniform1f(u.uOpacity, whichEffect === 'fusion' ? 0.65 : (whichEffect === 'vortex' ? 0.75 : (whichEffect === 'chromatic-wave' ? 0.80 : 0.95)));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
-    // RENDER 2: Curtain Aurora Shader (Zero per-frame allocations)
+    // RENDER 2: Curtain Aurora Shader
     const isCurtainActive = whichEffect === 'curtain' || whichEffect === 'fusion' || whichEffect === 'vortex' || whichEffect === 'chromatic-wave';
     if (isCurtainActive && curtainShader) {
       gl.useProgram(curtainShader.program);
@@ -1887,25 +1578,10 @@
       gl.uniform1f(u.uScale, 1.2);
       gl.uniform1f(u.uGlow, 0.9 + (beatPulse - 1.0) * 0.6);
       gl.uniform1f(u.uBrightness, 1.35 * (1.0 + (beatPulse - 1.0) * 0.55));
-      gl.uniform1i(u.uLayers, 3);
+      gl.uniform1i(u.uLayers, isMobileViewport ? 2 : 3);
       gl.uniform1f(u.uFlip, 0.0);
       gl.uniform3f(u.uPointer, curtainState.px, curtainState.py, curtainState.reach);
       gl.uniform1f(u.uReveal, 1.0);
-      // Audio Shockwave Progression
-      let shockwaveVal = 0.0;
-      if (beatData && (beatData.rawKick > 0.72 || (beatData.barPhase < 0.04 && beatData.rawKick > 0.42))) {
-        if (typeof shockwaveTimer === 'undefined' || shockwaveTimer <= 0) {
-          shockwaveTimer = 0.001;
-        }
-      }
-      if (typeof shockwaveTimer !== 'undefined' && shockwaveTimer > 0) {
-        shockwaveTimer += dt;
-        shockwaveVal = Math.min(1.0, shockwaveTimer / 0.65);
-        if (shockwaveVal >= 1.0) {
-          shockwaveTimer = 0.0;
-          shockwaveVal = 0.0;
-        }
-      }
       if (u.uShockwave) gl.uniform1f(u.uShockwave, shockwaveVal);
       gl.uniform1f(u.uAberration, aberration);
       gl.uniform1i(u.uVisualMode, visualModeInt);
@@ -1914,8 +1590,14 @@
       gl.uniform1f(u.uLightMode, 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
+
+    if (!staticOnly && !document.hidden) {
+      scheduleRender();
+    }
   }
-  requestAnimationFrame(render);
+  if (gl) {
+    scheduleRender();
+  }
 
   // -----------------------------------------------------------------------
   // 8. Serato-Grade Audio FX Synthesizer with Master Brickwall Limiter
@@ -2074,6 +1756,15 @@
 
       osc.start(now);
       osc.stop(now + 0.35);
+
+      setTimeout(() => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+          delay.disconnect();
+          feedback.disconnect();
+        } catch (_) {}
+      }, 2500);
     },
 
     sub_drop() {
@@ -2207,41 +1898,37 @@
         display: inline-flex !important;
         align-items: center !important;
         gap: 6px !important;
-        margin-left: 8px !important; margin-right: auto !important; max-width: 42vw !important;
+        margin-left: 0 !important;
+        margin-right: 8px !important;
         position: relative !important;
         z-index: 50 !important;
         flex-shrink: 1 !important;
         min-width: 0 !important;
-        overflow-x: auto !important;
-        overflow-y: hidden !important;
+        overflow: visible !important;
         white-space: nowrap !important;
-        -webkit-overflow-scrolling: touch !important;
-        scrollbar-width: none !important;
         box-sizing: border-box !important;
-      }
-      #audify-control-pills-container::-webkit-scrollbar {
-        display: none !important;
       }
 
       .squeeze {
-        transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+        transition: scale 0.18s cubic-bezier(0.16, 1, 0.3, 1),
                     box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1),
                     border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
                     background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
                     color 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
-        will-change: transform;
+        will-change: scale;
         user-select: none;
         -webkit-user-select: none;
+        touch-action: manipulation !important;
       }
       .squeeze:active:not(:disabled) {
-        transform: scale(0.95, 0.93) translateY(1px) !important;
+        scale: 0.95 !important;
       }
 
       .audify-pill-btn {
         display: inline-flex !important;
         align-items: center !important;
         gap: 6px !important;
-        height: 38px !important;
+        height: 40px !important;
         padding: 0 14px !important;
         border-radius: 9999px !important;
         font-family: var(--font-anton), 'Anton', 'Syne', sans-serif !important;
@@ -2252,11 +1939,10 @@
         line-height: 1 !important;
         cursor: pointer !important;
         outline: none !important;
-        background: rgba(14, 16, 21, 0.85) !important;
-        backdrop-filter: blur(18px) saturate(160%) !important;
-        -webkit-backdrop-filter: blur(18px) saturate(160%) !important;
+        background: rgba(14, 16, 21, 0.88) !important;
         white-space: nowrap !important;
         flex-shrink: 0 !important;
+        touch-action: manipulation !important;
       }
 
       #audify-aurora-btn {
@@ -2264,7 +1950,6 @@
         color: #ffffff !important;
         box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.2), 0 0 14px rgba(225, 0, 255, 0.2) !important;
       }
-      #audify-aurora-btn:hover,
       #audify-aurora-btn[aria-expanded="true"] {
         border-color: #e100ff !important;
         background: rgba(225, 0, 255, 0.18) !important;
@@ -2276,7 +1961,6 @@
         color: #c8ff00 !important;
         box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.2), 0 0 14px rgba(200, 255, 0, 0.2) !important;
       }
-      #audify-mix-btn:hover,
       #audify-mix-btn[aria-expanded="true"] {
         border-color: #c8ff00 !important;
         background: rgba(200, 255, 0, 0.18) !important;
@@ -2288,7 +1972,6 @@
         color: #D4FF00 !important;
         box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.2), 0 0 14px rgba(212, 255, 0, 0.2) !important;
       }
-      #audify-eq-btn:hover,
       #audify-eq-btn:active,
       #audify-eq-btn.active {
         border-color: #D4FF00 !important;
@@ -2309,7 +1992,6 @@
         margin-left: 4px !important;
         transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
       }
-      #audify-eq-btn:hover #audify-mini-spectrum-canvas,
       #audify-eq-btn:active #audify-mini-spectrum-canvas,
       #audify-eq-btn.active #audify-mini-spectrum-canvas {
         border-color: rgba(212, 255, 0, 0.8) !important;
@@ -2336,18 +2018,15 @@
 
       .audify-dropdown-menu {
         display: none;
-        position: absolute !important;
-        top: calc(100% + 8px) !important;
-        right: 0 !important;
-        left: auto !important;
-        min-width: 240px !important;
+        position: fixed !important;
+        min-width: 220px !important;
         max-width: min(320px, calc(100vw - 24px)) !important;
-        background: rgba(10, 10, 14, 0.92) !important;
+        background: rgba(10, 10, 14, 0.94) !important;
         border-radius: 16px !important;
         padding: 6px !important;
-        z-index: 999 !important;
-        backdrop-filter: blur(28px) saturate(190%) !important;
-        -webkit-backdrop-filter: blur(28px) saturate(190%) !important;
+        z-index: 9999 !important;
+        backdrop-filter: blur(18px) saturate(160%) !important;
+        -webkit-backdrop-filter: blur(18px) saturate(160%) !important;
         transform-origin: top right !important;
         animation: audifyDropdownFadeIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
       }
@@ -2379,36 +2058,53 @@
         letter-spacing: 0.04em !important;
         color: #ffffff !important;
         cursor: pointer !important;
-        transition: all 0.15s ease !important;
+        transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease !important;
         white-space: nowrap !important;
       }
 
-      .audify-aurora-opt:hover {
-        background: rgba(225, 0, 255, 0.18) !important;
-        color: #ffffff !important;
-        transform: translateX(2px) !important;
-      }
-
-      .audify-mix-opt:hover {
-        background: rgba(200, 255, 0, 0.18) !important;
-        color: #c8ff00 !important;
-        transform: translateX(2px) !important;
+      @media (hover: hover) and (pointer: fine) {
+        #audify-aurora-btn:hover {
+          border-color: #e100ff !important;
+          background: rgba(225, 0, 255, 0.18) !important;
+          box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.3), 0 0 22px rgba(225, 0, 255, 0.4) !important;
+        }
+        #audify-mix-btn:hover {
+          border-color: #c8ff00 !important;
+          background: rgba(200, 255, 0, 0.18) !important;
+          box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.3), 0 0 22px rgba(200, 255, 0, 0.4) !important;
+        }
+        #audify-eq-btn:hover {
+          border-color: #D4FF00 !important;
+          background: rgba(212, 255, 0, 0.18) !important;
+          box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.3), 0 0 22px rgba(212, 255, 0, 0.4) !important;
+        }
+        #audify-eq-btn:hover #audify-mini-spectrum-canvas {
+          border-color: rgba(212, 255, 0, 0.8) !important;
+          box-shadow: 0 0 12px rgba(212, 255, 0, 0.4), inset 0 1px 3px rgba(0, 0, 0, 0.8) !important;
+        }
+        .audify-aurora-opt:hover {
+          background: rgba(225, 0, 255, 0.18) !important;
+          color: #ffffff !important;
+          transform: translateX(2px) !important;
+        }
+        .audify-mix-opt:hover {
+          background: rgba(200, 255, 0, 0.18) !important;
+          color: #c8ff00 !important;
+          transform: translateX(2px) !important;
+        }
       }
 
       @media (max-width: 768px) {
         #audify-control-pills-container {
           gap: 4px !important;
-          margin-right: 6px !important;
-          overflow-x: auto !important;
-          scrollbar-width: none !important;
-          -webkit-overflow-scrolling: touch !important;
+          margin-right: 4px !important;
         }
         .audify-pill-btn {
-          height: 28px !important;
-          padding: 0 7px !important;
+          height: 38px !important;
+          min-height: 38px !important;
+          padding: 0 9px !important;
           font-size: 11px !important;
           flex-shrink: 0 !important;
-          touch-action: manipulation !important;
         }
         .audify-pill-btn > * {
           pointer-events: none !important;
@@ -2423,18 +2119,14 @@
           display: none !important;
         }
         .audify-pill-btn {
-          height: 28px !important;
-          padding: 0 6px !important;
+          height: 38px !important;
+          min-height: 38px !important;
+          padding: 0 8px !important;
           font-size: 10.5px !important;
-          touch-action: manipulation !important;
-        }
-        .audify-pill-btn > * {
-          pointer-events: none !important;
         }
         #audify-control-pills-container {
           margin-right: 0 !important;
           gap: 3px !important;
-          max-width: calc(100vw - 165px) !important;
         }
         #audify-mix-label,
         #audify-aurora-label {
@@ -2450,143 +2142,23 @@
           pointer-events: none !important;
         }
       }
+
+      @media (prefers-reduced-motion: reduce) {
+        .squeeze,
+        .audify-pill-chevron,
+        .audify-dropdown-menu,
+        .audify-dropdown-opt,
+        #audify-mini-spectrum-canvas {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
     `;
     document.head.appendChild(styleEl);
   }
 
-  function wirePillControls(pillGroup) {
-    const auroraBtn = pillGroup.querySelector('#audify-aurora-btn');
-    const auroraDd = pillGroup.querySelector('#audify-aurora-dropdown');
-    const mixBtn = pillGroup.querySelector('#audify-mix-btn');
-    const mixDd = pillGroup.querySelector('#audify-mix-dropdown');
-
-    function closeAllDropdowns() {
-      if (auroraDd) auroraDd.style.display = 'none';
-      if (mixDd) mixDd.style.display = 'none';
-      if (auroraBtn) auroraBtn.setAttribute('aria-expanded', 'false');
-      if (mixBtn) mixBtn.setAttribute('aria-expanded', 'false');
-    }
-
-    function alignDropdown(dd) {
-      dd.style.right = '0';
-      dd.style.left = 'auto';
-      const rect = dd.getBoundingClientRect();
-      if (rect.left < 8) {
-        const shift = 8 - rect.left;
-        dd.style.right = `-${shift}px`;
-      }
-      if (rect.right > window.innerWidth - 8) {
-        const overflow = rect.right - (window.innerWidth - 8);
-        dd.style.right = `${overflow}px`;
-      }
-    }
-
-    auroraBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const isClosed = auroraDd.style.display !== 'block';
-      closeAllDropdowns();
-      if (isClosed) {
-        auroraDd.style.display = 'block';
-        auroraBtn.setAttribute('aria-expanded', 'true');
-        alignDropdown(auroraDd);
-      }
-    });
-
-    mixBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const isClosed = mixDd.style.display !== 'block';
-      closeAllDropdowns();
-      if (isClosed) {
-        mixDd.style.display = 'block';
-        mixBtn.setAttribute('aria-expanded', 'true');
-        alignDropdown(mixDd);
-      }
-    });
-
-    pillGroup.querySelectorAll('.audify-aurora-opt').forEach((opt) => {
-      opt.addEventListener('click', (e) => {
-        e.stopPropagation();
-        window.setAudifyAuroraMode(opt.dataset.mode);
-        closeAllDropdowns();
-      });
-    });
-
-    pillGroup.querySelectorAll('.audify-mix-opt').forEach((opt) => {
-      opt.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const style = opt.dataset.style;
-        window.setAudifyMixStyle(style);
-        closeAllDropdowns();
-        getAudioCtx();
-        if (SOUND_FX[style]) SOUND_FX[style]();
-      });
-    });
-
-    // Master FX / EQ Pill Button is handled directly by eq-modal.js event delegation
-
-    function toggleFullscreen() {
-      try {
-        if (!document.fullscreenElement && !document.webkitFullscreenElement) {
-          const el = document.documentElement;
-          if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
-          else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-        } else {
-          if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
-          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-        }
-      } catch (_) {}
-    }
-
-    const fsBtn = pillGroup.querySelector('#audify-fullscreen-btn');
-    if (fsBtn && !fsBtn.__audify_wired) {
-      fsBtn.__audify_wired = true;
-      fsBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        closeAllDropdowns();
-        toggleFullscreen();
-      });
-    }
-
-    const updateFsState = () => {
-      const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-      document.querySelectorAll('#audify-fullscreen-btn').forEach(btn => {
-        const icon = btn.querySelector('#audify-fullscreen-icon');
-        const text = btn.querySelector('#audify-fullscreen-text');
-        if (icon) icon.textContent = isFs ? '🗗' : '⛶';
-        if (text) text.textContent = isFs ? 'EXIT' : 'FULL';
-      });
-    };
-    document.removeEventListener('fullscreenchange', updateFsState);
-    document.addEventListener('fullscreenchange', updateFsState);
-    document.removeEventListener('webkitfullscreenchange', updateFsState);
-    document.addEventListener('webkitfullscreenchange', updateFsState);
-
-    if (!window.__audify_global_dropdown_listener) {
-      window.__audify_global_dropdown_listener = true;
-      document.addEventListener('click', (e) => {
-        if (!e.target.closest('#audify-control-pills-container')) {
-          closeAllDropdowns();
-        }
-      });
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') closeAllDropdowns();
-        if (e.key === 'p' || e.key === 'P') {
-          // Press 'p' to preview next aurora motion pattern!
-          window.audifyNextAuroraPattern();
-        }
-      });
-      window.addEventListener('resize', () => {
-        const curAurora = document.getElementById('audify-aurora-dropdown');
-        const curMix = document.getElementById('audify-mix-dropdown');
-        if (curAurora && curAurora.style.display === 'block') alignDropdown(curAurora);
-        if (curMix && curMix.style.display === 'block') alignDropdown(curMix);
-      });
-    }
-  }
-
   function injectPlayerControls() {
     ensurePillStyles();
-    ensureBorderAttached();
 
     const targetHeader = document.querySelector('main > div.relative.z-30.flex, div.relative.z-30.flex');
     if (!targetHeader) return;
@@ -2598,22 +2170,18 @@
       pillGroup = document.createElement('div');
       pillGroup.id = 'audify-control-pills-container';
       pillGroup.innerHTML = `
-        <button id="audify-eq-btn" class="audify-pill-btn squeeze" title="Master DJ Equalizer & FX">
+        <button id="audify-eq-btn" type="button" class="audify-pill-btn squeeze" title="Master DJ Equalizer & FX">
           <span>🎚️ FX / EQ</span>
           <canvas id="audify-mini-spectrum-canvas" width="48" height="20" class="audify-mini-spectrum" aria-hidden="true"></canvas>
         </button>
       `;
     }
 
-    pillGroup.style.display = 'inline-flex';
-    pillGroup.style.alignItems = 'center';
-    pillGroup.style.flexShrink = '0';
-    pillGroup.style.marginRight = '8px';
-    pillGroup.style.marginLeft = '0';
-
     if (!targetRightCluster.contains(pillGroup)) {
       targetRightCluster.prepend(pillGroup);
     }
+
+    attachMiniCanvas();
   }
 
   // -----------------------------------------------------------------------
@@ -2624,65 +2192,105 @@
   const miniPeakSpeeds = new Float32Array(16);
   const miniPeakHolds = new Int16Array(16);
   const miniSmoothed = new Float32Array(16);
-  let miniSpectrumRunning = false;
   let miniLastW = 0;
   let miniLastH = 0;
   let miniCanvasEl = null;
+  let isMiniVisible = true;
+  let miniVisibilityObserver = null;
 
   function updateMiniCanvasDimensions() {
     if (!miniCanvasEl || !miniCanvasEl.isConnected) {
       miniCanvasEl = document.getElementById('audify-mini-spectrum-canvas');
     }
     if (!miniCanvasEl) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Always keep at least 2x backing scale so 16 bars never clip on 1x DPR 24x10px mobile canvases
+    const backingScale = Math.min(Math.max(window.devicePixelRatio || 1, 2), 2);
     const rect = miniCanvasEl.getBoundingClientRect();
-    const targetW = Math.floor((rect.width > 0 ? rect.width : 44) * dpr);
-    const targetH = Math.floor((rect.height > 0 ? rect.height : 16) * dpr);
+    const cssW = rect.width > 0 ? rect.width : (window.innerWidth <= 520 ? 24 : 44);
+    const cssH = rect.height > 0 ? rect.height : (window.innerWidth <= 520 ? 10 : 16);
+    const targetW = Math.max(32, Math.floor(cssW * backingScale));
+    const targetH = Math.max(16, Math.floor(cssH * backingScale));
     if (miniCanvasEl.width !== targetW || miniCanvasEl.height !== targetH) {
       miniCanvasEl.width = targetW;
       miniCanvasEl.height = targetH;
       miniLastW = targetW;
       miniLastH = targetH;
+      miniStaticDrawn = false;
     }
   }
-  window.addEventListener('resize', updateMiniCanvasDimensions, { passive: true });
+
+  function attachMiniCanvas() {
+    const nextEl = document.getElementById('audify-mini-spectrum-canvas');
+    if (!nextEl) {
+      miniCanvasEl = null;
+      isMiniVisible = false;
+      return;
+    }
+    if (nextEl !== miniCanvasEl) {
+      miniCanvasEl = nextEl;
+      isMiniVisible = true;
+      updateMiniCanvasDimensions();
+      if (typeof IntersectionObserver !== 'undefined') {
+        if (miniVisibilityObserver) miniVisibilityObserver.disconnect();
+        miniVisibilityObserver = new IntersectionObserver((entries) => {
+          const entry = entries[0];
+          const nextVis = Boolean(entry && entry.isIntersecting);
+          if (nextVis !== isMiniVisible) {
+            isMiniVisible = nextVis;
+            if (isMiniVisible) {
+              miniStaticDrawn = false;
+              scheduleMiniSpectrum();
+            }
+          }
+        }, { threshold: 0 });
+        miniVisibilityObserver.observe(miniCanvasEl);
+      }
+      miniStaticDrawn = false;
+      scheduleMiniSpectrum();
+    }
+  }
+
+  window.addEventListener('resize', () => {
+    updateMiniCanvasDimensions();
+    if (!document.hidden) scheduleMiniSpectrum();
+  }, { passive: true });
 
   let miniGrad = null;
   let miniGradH = 0;
-  let miniLastFrameTime = 0;
-  const prefersReducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const isCoarseMobile = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
 
-  function renderMiniSpectrum(nowTs) {
-    requestAnimationFrame(renderMiniSpectrum);
-    if (document.hidden || prefersReducedMotion) return;
-    if (document.querySelector('main[data-paused="true"]')) return;
-    if (isCoarseMobile && nowTs && (nowTs - miniLastFrameTime) < 40) return;
-    miniLastFrameTime = nowTs || performance.now();
+  function scheduleMiniSpectrum() {
+    if (miniRafId || document.hidden || !isMiniVisible) return;
+    if ((isReducedMotion || isPaused) && miniStaticDrawn) return;
+    miniRafId = requestAnimationFrame(renderMiniSpectrum);
+  }
+
+  function renderMiniSpectrum() {
+    miniRafId = 0;
+    if (document.hidden || !isMiniVisible) return;
+    const staticOnly = isReducedMotion || isPaused;
+    if (staticOnly && miniStaticDrawn) return;
 
     if (!miniCanvasEl || !miniCanvasEl.isConnected) {
-      miniCanvasEl = document.getElementById('audify-mini-spectrum-canvas');
-      if (miniCanvasEl) updateMiniCanvasDimensions();
+      attachMiniCanvas();
     }
-    if (!miniCanvasEl || miniCanvasEl.offsetParent === null) return;
+    if (!miniCanvasEl || !miniCanvasEl.isConnected) return;
     const ctx = miniCanvasEl.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = miniCanvasEl.width || miniLastW || 44;
-    const h = miniCanvasEl.height || miniLastH || 16;
+    const w = miniCanvasEl.width || miniLastW || 48;
+    const h = miniCanvasEl.height || miniLastH || 20;
+    const scale = Math.max(1, h / 16);
     ctx.clearRect(0, 0, w, h);
 
-    const spectrum = (window.__audify_beat_analyzer && typeof window.__audify_beat_analyzer.getSpectrum === 'function')
+    const spectrum = (!staticOnly && window.__audify_beat_analyzer && typeof window.__audify_beat_analyzer.getSpectrum === 'function')
       ? window.__audify_beat_analyzer.getSpectrum()
       : null;
 
     const now = performance.now() * 0.003;
     const numBars = 16;
-    const spacing = Math.max(1, Math.floor(1.2 * dpr));
-    const barWidth = Math.max(1, Math.floor((w - (numBars - 1) * spacing) / numBars));
+    const slotW = w / numBars;
+    const barWidth = Math.max(1, Math.floor(slotW * 0.68));
 
-    // Cache gradient instead of allocating 60x/sec
     if (!miniGrad || miniGradH !== h) {
       miniGrad = ctx.createLinearGradient(0, h, 0, 0);
       miniGrad.addColorStop(0.0, '#D4FF00');
@@ -2694,51 +2302,61 @@
 
     for (let i = 0; i < numBars; i++) {
       let raw = (spectrum && spectrum[i] !== undefined) ? spectrum[i] : 0;
-      if (!raw || raw < 0.04) {
+      if (staticOnly) {
+        raw = 0.25 + 0.15 * Math.sin(i * 0.5);
+      } else if (!raw || raw < 0.04) {
         raw = 0.08 + 0.06 * Math.sin(now * 2.5 + i * 0.45);
       }
       const targetVal = Math.min(1.0, Math.max(0.04, raw));
 
-      if (targetVal > miniSmoothed[i]) {
+      if (staticOnly) {
+        miniSmoothed[i] = targetVal;
+        miniPeakVals[i] = targetVal;
+      } else if (targetVal > miniSmoothed[i]) {
         miniSmoothed[i] += (targetVal - miniSmoothed[i]) * 0.75;
       } else {
         miniSmoothed[i] += (targetVal - miniSmoothed[i]) * 0.2;
       }
       const val = miniSmoothed[i];
 
-      if (val >= miniPeakVals[i]) {
-        miniPeakVals[i] = val;
-        miniPeakSpeeds[i] = 0;
-        miniPeakHolds[i] = 12;
-      } else {
-        if (miniPeakHolds[i] > 0) {
+      if (!staticOnly) {
+        if (val >= miniPeakVals[i]) {
+          miniPeakVals[i] = val;
+          miniPeakSpeeds[i] = 0;
+          miniPeakHolds[i] = 12;
+        } else if (miniPeakHolds[i] > 0) {
           miniPeakHolds[i]--;
         } else {
-          miniPeakSpeeds[i] += 0.0035 * dpr;
+          miniPeakSpeeds[i] += 0.0035 * scale;
           miniPeakVals[i] = Math.max(val, miniPeakVals[i] - miniPeakSpeeds[i]);
         }
       }
 
-      const barH = Math.max(2 * dpr, val * (h - 3 * dpr));
-      const x = i * (barWidth + spacing);
+      const barH = Math.max(2, Math.round(val * (h - Math.max(3, Math.round(3 * scale)))));
+      const x = Math.min(w - barWidth, Math.floor(i * slotW));
       const y = h - barH;
 
       ctx.fillStyle = grad;
       ctx.fillRect(x, y, barWidth, barH);
 
-      const peakY = h - Math.max(2 * dpr, miniPeakVals[i] * (h - 3 * dpr)) - 2 * dpr;
+      const peakH = Math.max(1, Math.round(1.5 * scale));
+      const peakY = Math.max(0, h - Math.max(2, Math.round(miniPeakVals[i] * (h - Math.max(3, Math.round(3 * scale))))) - peakH);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(x, Math.max(0, peakY), barWidth, Math.max(1, 1.5 * dpr));
+      ctx.fillRect(x, peakY, barWidth, peakH);
+    }
+
+    if (staticOnly) {
+      miniStaticDrawn = true;
+    } else if (!document.hidden && isMiniVisible) {
+      scheduleMiniSpectrum();
     }
   }
 
   function startMiniSpectrum() {
-    if (miniSpectrumRunning) return;
-    miniSpectrumRunning = true;
-    requestAnimationFrame(renderMiniSpectrum);
+    attachMiniCanvas();
+    scheduleMiniSpectrum();
   }
   window.__audify_init_mini_spectrum = startMiniSpectrum;
-  startMiniSpectrum();
 
   function ensurePillsAttached() {
     const pill = document.getElementById('audify-control-pills-container');
@@ -2750,12 +2368,64 @@
       injectPlayerControls();
     } else if (rightCluster && !rightCluster.contains(pill)) {
       rightCluster.prepend(pill);
+      attachMiniCanvas();
     }
   }
 
-  injectPlayerControls();
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', injectPlayerControls);
+  // Event & Observer-driven DOM sync (replaces 1200ms / 2000ms setInterval polling)
+  const observedNodes = new WeakSet();
+  let domSyncObserver = null;
+
+  function syncDomObservers() {
+    ensurePillsAttached();
+    scheduleTitleCheck();
+    if (!domSyncObserver || typeof MutationObserver === 'undefined') return;
+
+    const rootEl = document.getElementById('svelte') || document.body;
+    if (rootEl && !observedNodes.has(rootEl)) {
+      observedNodes.add(rootEl);
+      domSyncObserver.observe(rootEl, { childList: true, subtree: false });
+    }
+    const mainEl = document.querySelector('main');
+    if (mainEl && !observedNodes.has(mainEl)) {
+      observedNodes.add(mainEl);
+      domSyncObserver.observe(mainEl, { childList: true, attributes: true, attributeFilter: ['data-paused'] });
+    }
+    const stageEl = document.querySelector('main > div.relative.z-10.flex-1');
+    if (stageEl && !observedNodes.has(stageEl)) {
+      observedNodes.add(stageEl);
+      domSyncObserver.observe(stageEl, { childList: true, subtree: false });
+    }
+    document.querySelectorAll('.deck').forEach((deckEl) => {
+      if (!observedNodes.has(deckEl)) {
+        observedNodes.add(deckEl);
+        domSyncObserver.observe(deckEl, { attributes: true, attributeFilter: ['data-slot'] });
+      }
+      const h2 = deckEl.querySelector('h2');
+      if (h2 && !observedNodes.has(h2)) {
+        observedNodes.add(h2);
+        domSyncObserver.observe(h2, { childList: true, characterData: true, subtree: true });
+      }
+    });
   }
-  setInterval(ensurePillsAttached, 1200);
+
+  function initDomSync() {
+    if (typeof MutationObserver !== 'undefined' && !domSyncObserver) {
+      domSyncObserver = new MutationObserver(() => {
+        syncDomObservers();
+      });
+    }
+    syncDomObservers();
+    startMiniSpectrum();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initDomSync);
+  } else {
+    initDomSync();
+  }
+  window.addEventListener('popstate', syncDomObservers);
+  window.addEventListener('hashchange', syncDomObservers);
+  window.addEventListener('audify:song-change', scheduleTitleCheck);
+  window.addEventListener('audify:track-change', scheduleTitleCheck);
 })();

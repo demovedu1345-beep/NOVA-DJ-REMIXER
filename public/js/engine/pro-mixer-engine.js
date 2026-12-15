@@ -68,6 +68,9 @@ export class ProMixerEngine {
     this.workerReqId = 0;
     this.workerPending = new Map();
     this.decodedCache = new Map(); // id -> { buffer, stemBuffers?, analysis }
+    this.inFlightDecodes = new Map(); // id -> Promise
+    this._ctxInitPromise = null;
+    this.maxDecodedCacheEntries = 8;
 
     this.decks = { A: null, B: null };
     this.drumSamples = null;
@@ -86,89 +89,114 @@ export class ProMixerEngine {
   }
 
   async ensureContext() {
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) throw new Error('Web Audio API is unavailable in this browser.');
-      this.ctx = new AC();
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+        try { await this.ctx.resume(); } catch {}
+      }
+      if (this._ctxInitPromise) await this._ctxInitPromise;
+      return this.ctx;
+    }
+    if (!this._ctxInitPromise) {
+      this._ctxInitPromise = (async () => {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) throw new Error('Web Audio API is unavailable in this browser.');
+        const ctx = new AC();
+        this.ctx = ctx;
+        // Call resume() immediately at user-gesture entry before any async awaits
+        if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+          ctx.resume().catch(() => {});
+        }
 
-      this.masterFilter = this.ctx.createBiquadFilter();
-      this.masterFilter.type = 'lowpass';
-      this.masterFilter.frequency.value = 20000;
-      this.masterFilter.Q.value = 0.7;
+        this.masterFilter = ctx.createBiquadFilter();
+        this.masterFilter.type = 'lowpass';
+        this.masterFilter.frequency.value = 20000;
+        this.masterFilter.Q.value = 0.7;
 
-      this.masterGain = this.ctx.createGain();
-      // Ensure master gain is strictly 1.0 (100%) - never attenuated or clamped
-      this.masterGain.gain.value = 1.0;
+        this.masterGain = ctx.createGain();
+        // Ensure master gain is strictly 1.0 (100%) - never attenuated or clamped
+        this.masterGain.gain.value = 1.0;
 
-      // Club-grade master glue compressor + fast brickwall lookahead safety limiter
-      this.compressor = this.ctx.createDynamicsCompressor();
-      this.compressor.threshold.value = -6;
-      this.compressor.knee.value = 8;
-      this.compressor.ratio.value = 4;
-      this.compressor.attack.value = 0.003;
-      this.compressor.release.value = 0.16;
+        // Club-grade master glue compressor + fast brickwall lookahead safety limiter
+        this.compressor = ctx.createDynamicsCompressor();
+        this.compressor.threshold.value = -6;
+        this.compressor.knee.value = 8;
+        this.compressor.ratio.value = 4;
+        this.compressor.attack.value = 0.003;
+        this.compressor.release.value = 0.16;
 
-      this.limiter = this.ctx.createDynamicsCompressor();
-      this.limiter.threshold.value = -1.0;
-      this.limiter.knee.value = 0;
-      this.limiter.ratio.value = 20;
-      this.limiter.attack.value = 0.001;
-      this.limiter.release.value = 0.05;
+        this.limiter = ctx.createDynamicsCompressor();
+        this.limiter.threshold.value = -1.0;
+        this.limiter.knee.value = 0;
+        this.limiter.ratio.value = 20;
+        this.limiter.attack.value = 0.001;
+        this.limiter.release.value = 0.05;
 
-      this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 256;
-      this.analyser.smoothingTimeConstant = 0.76;
-      this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
+        this.analyser = ctx.createAnalyser();
+        this.analyser.fftSize = 256;
+        this.analyser.smoothingTimeConstant = 0.76;
+        this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
 
-      this.recordDest = this.ctx.createMediaStreamDestination();
+        this.recordDest = ctx.createMediaStreamDestination();
 
-      this.masterFilter.connect(this.masterGain);
-      this.masterGain.connect(this.compressor);
-      this.compressor.connect(this.limiter);
-      this.limiter.connect(this.analyser);
-      this.analyser.connect(this.ctx.destination);
-      this.limiter.connect(this.recordDest);
+        this.masterFilter.connect(this.masterGain);
+        this.masterGain.connect(this.compressor);
+        this.compressor.connect(this.limiter);
+        this.limiter.connect(this.analyser);
+        this.analyser.connect(ctx.destination);
+        this.limiter.connect(this.recordDest);
 
-      // Tempo-synced Ping-Pong Echo Bus
-      this.echoDelayL = this.ctx.createDelay(2.0);
-      this.echoDelayR = this.ctx.createDelay(2.0);
-      this.echoDelayL.delayTime.value = 0.25;
-      this.echoDelayR.delayTime.value = 0.375;
-      this.echoFeedback = this.ctx.createGain();
-      this.echoFeedback.gain.value = 0.36;
-      const echoHP = this.ctx.createBiquadFilter();
-      echoHP.type = 'highpass';
-      echoHP.frequency.value = 260;
-      this.echoReturn = this.ctx.createGain();
-      this.echoReturn.gain.value = 0.55;
+        // Tempo-synced Ping-Pong Echo Bus
+        this.echoDelayL = ctx.createDelay(2.0);
+        this.echoDelayR = ctx.createDelay(2.0);
+        this.echoDelayL.delayTime.value = 0.25;
+        this.echoDelayR.delayTime.value = 0.375;
+        this.echoFeedback = ctx.createGain();
+        this.echoFeedback.gain.value = 0.36;
+        const echoHP = ctx.createBiquadFilter();
+        echoHP.type = 'highpass';
+        echoHP.frequency.value = 260;
+        this.echoReturn = ctx.createGain();
+        this.echoReturn.gain.value = 0.55;
 
-      this.echoDelayL.connect(this.echoDelayR);
-      this.echoDelayR.connect(echoHP);
-      echoHP.connect(this.echoFeedback);
-      this.echoFeedback.connect(this.echoDelayL);
-      this.echoDelayL.connect(this.echoReturn);
-      this.echoDelayR.connect(this.echoReturn);
-      this.echoReturn.connect(this.masterFilter);
+        this.echoDelayL.connect(this.echoDelayR);
+        this.echoDelayR.connect(echoHP);
+        echoHP.connect(this.echoFeedback);
+        this.echoFeedback.connect(this.echoDelayL);
+        this.echoDelayL.connect(this.echoReturn);
+        this.echoDelayR.connect(this.echoReturn);
+        this.echoReturn.connect(this.masterFilter);
 
-      // Algorithmic Stereo Reverb Bus
-      this.reverbConvolver = this.ctx.createConvolver();
-      this.reverbConvolver.buffer = this.#buildImpulse(2.1, 2.7);
-      this.reverbReturn = this.ctx.createGain();
-      this.reverbReturn.gain.value = 0.45;
-      this.reverbConvolver.connect(this.reverbReturn);
-      this.reverbReturn.connect(this.masterFilter);
+        // Algorithmic Stereo Reverb Bus
+        this.reverbConvolver = ctx.createConvolver();
+        this.reverbConvolver.buffer = this.#buildImpulse(2.1, 2.7);
+        this.reverbReturn = ctx.createGain();
+        this.reverbReturn.gain.value = 0.45;
+        this.reverbConvolver.connect(this.reverbReturn);
+        this.reverbReturn.connect(this.masterFilter);
 
-      this.decks.A = await this.#createDeck('A');
-      this.decks.B = await this.#createDeck('B');
+        this.decks.A = await this.#createDeck('A');
+        this.decks.B = await this.#createDeck('B');
+        this.drumSamples = await loadDrumSamplesForContext(ctx).catch(() => null);
+        await this.#startAudioClockWorklet();
+
+        if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+          try { await ctx.resume(); } catch {}
+        }
+      })().catch((err) => {
+        this.ctx = null;
+        throw err;
+      }).finally(() => {
+        this._ctxInitPromise = null;
+      });
+    }
+    await this._ctxInitPromise;
+    if (this.ctx && (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted')) {
+      try { await this.ctx.resume(); } catch {}
+    }
+    if (!this.drumSamples && this.ctx) {
       this.drumSamples = await loadDrumSamplesForContext(this.ctx).catch(() => null);
-      await this.#startAudioClockWorklet();
     }
-    if (this.ctx.state === 'suspended') {
-      await this.ctx.resume();
-    }
-    if (!this.drumSamples) {
-      this.drumSamples = await loadDrumSamplesForContext(this.ctx).catch(() => null);
-    }
+    return this.ctx;
   }
 
   #buildImpulse(seconds, decay) {
@@ -406,8 +434,54 @@ export class ProMixerEngine {
         if (ok) p.resolve(analysis);
         else p.reject(new Error(error || 'DSP analysis error'));
       };
+      const failAllPending = (errMsg) => {
+        for (const p of this.workerPending.values()) {
+          p.reject(new Error(errMsg));
+        }
+        this.workerPending.clear();
+        try { this.worker?.terminate(); } catch {}
+        this.worker = null;
+      };
+      this.worker.onerror = (ev) => {
+        failAllPending(ev?.message || 'DSP analysis worker error');
+      };
+      this.worker.onmessageerror = () => {
+        failAllPending('DSP analysis worker message deserialization error');
+      };
     }
     return this.worker;
+  }
+
+  #cacheDecodedRecord(trackId, contentHash, record) {
+    const hashKey = contentHash ? `hash:${contentHash}` : null;
+    if (trackId) {
+      this.decodedCache.delete(trackId);
+      this.decodedCache.set(trackId, record);
+    }
+    if (hashKey) {
+      this.decodedCache.delete(hashKey);
+      this.decodedCache.set(hashKey, record);
+    }
+    const maxMapEntries = this.maxDecodedCacheEntries * 2;
+    if (this.decodedCache.size <= maxMapEntries) return;
+
+    const activeTracks = new Set([this.decks.A?.track?.id, this.decks.B?.track?.id].filter(Boolean));
+    const activeHashes = new Set([
+      this.decks.A?.analysis?.content_hash ? `hash:${this.decks.A.analysis.content_hash}` : null,
+      this.decks.B?.analysis?.content_hash ? `hash:${this.decks.B.analysis.content_hash}` : null,
+    ].filter(Boolean));
+
+    for (const [k, rec] of this.decodedCache.entries()) {
+      if (this.decodedCache.size <= maxMapEntries) break;
+      if (activeTracks.has(k) || activeHashes.has(k)) continue;
+      this.decodedCache.delete(k);
+      // Also delete paired key pointing to the same record if not active
+      for (const [k2, rec2] of this.decodedCache.entries()) {
+        if (rec2 === rec && !activeTracks.has(k2) && !activeHashes.has(k2)) {
+          this.decodedCache.delete(k2);
+        }
+      }
+    }
   }
 
   async #fetchAndDecodeStemPaths(stemsMap, baseProxy = true) {
@@ -445,9 +519,25 @@ export class ProMixerEngine {
   }
 
   async decodeAndAnalyze(track, onProgress) {
+    if (!track) throw new Error('Missing track for decodeAndAnalyze.');
     if (this.decodedCache.has(track.id)) {
-      return this.decodedCache.get(track.id);
+      const hit = this.decodedCache.get(track.id);
+      this.decodedCache.delete(track.id);
+      this.decodedCache.set(track.id, hit);
+      return hit;
     }
+    const inflightKey = track.id || track.streamUrl || track.title;
+    if (inflightKey && this.inFlightDecodes.has(inflightKey)) {
+      return this.inFlightDecodes.get(inflightKey);
+    }
+    const job = this.#decodeAndAnalyzeInternal(track, onProgress).finally(() => {
+      if (inflightKey) this.inFlightDecodes.delete(inflightKey);
+    });
+    if (inflightKey) this.inFlightDecodes.set(inflightKey, job);
+    return job;
+  }
+
+  async #decodeAndAnalyzeInternal(track, onProgress) {
     await this.ensureContext();
     onProgress?.(`Decoding ${track.title}…`);
 
@@ -524,7 +614,7 @@ export class ProMixerEngine {
           stem_mode: (stemBuffers || memHit.stemBuffers) ? 'demucs-4stem' : 'eq-midside-off',
         },
       };
-      this.decodedCache.set(track.id, cachedRec);
+      this.#cacheDecodedRecord(track.id, contentHash, cachedRec);
       return cachedRec;
     }
 
@@ -590,8 +680,7 @@ export class ProMixerEngine {
     }
 
     const record = { buffer, stemBuffers, analysis };
-    this.decodedCache.set(track.id, record);
-    this.decodedCache.set(`hash:${contentHash}`, record);
+    this.#cacheDecodedRecord(track.id, contentHash, record);
     return record;
   }
 
@@ -602,6 +691,16 @@ export class ProMixerEngine {
     const { buffer, stemBuffers, analysis } = record;
 
     await this.stopDeck(deckId);
+    // Release any superseded stretch/stem buffers from prior loads
+    if (deck.stemStretches) {
+      await Promise.all(
+        Object.values(deck.stemStretches).map((st) => st?.dropBuffers?.().catch(() => {}))
+      );
+    }
+    if (deck.stretch) {
+      await deck.stretch.dropBuffers?.().catch(() => {});
+    }
+
     deck.track = track;
     deck.buffer = buffer;
     deck.stemBuffers = stemBuffers || null;
@@ -641,7 +740,9 @@ export class ProMixerEngine {
     deck.strip.lufsTrim.gain.setValueAtTime(trimGain, this.ctx.currentTime);
     deck.strip.deckVolume.gain.setValueAtTime(gain, this.ctx.currentTime);
     deck.strip.resetAll(this.ctx.currentTime);
-    deck.position = track.playFull ? 0 : track.entrySec;
+    const isFull = Boolean(track.playFull ?? track.play_full);
+    const effectiveEntry = track.entrySec ?? track.entry_sec ?? entrySec;
+    deck.position = isFull ? 0 : effectiveEntry;
     deck.loopActive = false;
 
     if (deck.neuralStems) {
@@ -672,8 +773,8 @@ export class ProMixerEngine {
 
   async playDeck(deckId, { offsetSec, rate = 1, semitones = 0, when = null, gain = 1 } = {}) {
     const deck = this.decks[deckId];
-    if (!deck || !deck.buffer) return;
-    if (this.ctx.state === 'suspended') {
+    if (!deck || !deck.buffer || !this.ctx) return;
+    if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
       try { await this.ctx.resume(); } catch {}
     }
     const t = when ?? this.ctx.currentTime + 0.14;
@@ -809,7 +910,7 @@ export class ProMixerEngine {
 
   async pauseDeck(deckId) {
     const deck = this.decks[deckId];
-    if (!deck || !deck.playing) return;
+    if (!deck || !deck.playing || !this.ctx) return;
     deck.position = this.getDeckPosition(deckId);
     deck.playing = false;
     const t = this.ctx.currentTime + 0.03;
@@ -842,7 +943,7 @@ export class ProMixerEngine {
 
   async seekDeck(deckId, targetSec) {
     const deck = this.decks[deckId];
-    if (!deck || !deck.buffer) return;
+    if (!deck || !deck.buffer || !this.ctx) return;
     const clamped = Math.max(0, Math.min(deck.buffer.duration - 0.5, targetSec));
     deck.position = clamped;
     deck.startedOffset = clamped;
@@ -869,7 +970,7 @@ export class ProMixerEngine {
 
   async toggleLoopBars(deckId, bars = 4) {
     const deck = this.decks[deckId];
-    if (!deck || !deck.playing || !deck.analysis) return false;
+    if (!deck || !deck.playing || !deck.analysis || !this.ctx) return false;
     const bpm = (deck.analysis.bpm || 120) * deck.rate;
     const barDur = (60 / bpm) * 4;
     const stretches = this.#getDeckStretches(deck);
@@ -954,14 +1055,15 @@ export class ProMixerEngine {
       playMode === 'hooks' ? 8 : 16;
 
     const beatSec = 60 / Math.max(60, outBpm);
-    const outPlayable = Math.max(4, (outDeck.track?.exitSec || outDeck.buffer?.duration || 180) - this.getDeckPosition(outDeckId));
+    const rawExit = outDeck.track?.exitSec ?? outDeck.track?.exit_sec;
+    const outPlayable = Math.max(4, (rawExit || outDeck.buffer?.duration || 180) - this.getDeckPosition(outDeckId));
     const maxSafeSec = Math.max(2.5, Math.min(28, outPlayable * 0.48));
     const durationSec = Math.min(maxSafeSec, Math.max(2.5, bars * 4 * beatSec));
 
     // Align incoming entry precisely to Deck B's nearest Bar 1 downbeat for exact beat-phase lock!
-    const rawEntry = inDeck.track?.playFull
+    const rawEntry = (inDeck.track?.playFull ?? inDeck.track?.play_full)
       ? (b?.downbeats?.[0] || 0)
-      : (inDeck.track?.entrySec ?? b?.clubEntry ?? 0);
+      : (inDeck.track?.entrySec ?? inDeck.track?.entry_sec ?? b?.clubEntry ?? 0);
     const inDownbeats = b?.downbeats?.length ? b.downbeats : b?.beats || [];
     let inOffset = rawEntry;
     if (inDownbeats.length && inDeck.track?.cueConfidence !== 'user') {
@@ -989,6 +1091,21 @@ export class ProMixerEngine {
     };
   }
 
+  #scheduleGainCurve(gainParam, curve, curveStart, curveDur) {
+    if (!gainParam || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const safeStart = Math.max(now + 0.005, curveStart);
+    const safeDur = Math.max(0.05, curveDur);
+    try {
+      gainParam.cancelScheduledValues(safeStart);
+      gainParam.setValueCurveAtTime(curve, safeStart, safeDur);
+    } catch {
+      gainParam.cancelScheduledValues(safeStart);
+      gainParam.setValueAtTime(curve[0], safeStart);
+      gainParam.linearRampToValueAtTime(curve[curve.length - 1], safeStart + safeDur);
+    }
+  }
+
   /**
    * Executes a scheduled multi-bar club transition synchronized to the next
    * Beat 1 downbeat on the outgoing deck.
@@ -996,7 +1113,7 @@ export class ProMixerEngine {
   async executeTransition(outDeckId, inDeckId, plan) {
     const outDeck = this.decks[outDeckId];
     const inDeck = this.decks[inDeckId];
-    if (!outDeck || !inDeck || !inDeck.buffer) return;
+    if (!outDeck || !inDeck || !inDeck.buffer || !this.ctx) return;
 
     const now = this.ctx.currentTime;
     // Quantize transition start to outgoing Beat 1 (with >= 0.16s headroom so SignalsmithStretch latency-compensates cleanly)
@@ -1083,7 +1200,7 @@ export class ProMixerEngine {
       // Zero Vocal Clash: Duck Track A vocals & keep Track A drums/bass while Track B enters!
       outDeck.strip.setStem('vocals', 0.18, startAt, 0.18);
       inDeck.strip.setStem('bass', 0.02, startAt, 0.02);
-      inGain.setValueCurveAtTime(makeCurve(true), startAt, dur * 0.85);
+      this.#scheduleGainCurve(inGain, makeCurve(true), startAt, dur * 0.85);
 
       this.recordScheduledEvent({
         startAt,
@@ -1108,7 +1225,7 @@ export class ProMixerEngine {
       });
 
       outGain.setValueAtTime(1.0, startAt);
-      outGain.setValueCurveAtTime(makeCurve(false), startAt + dur * 0.25, dur * 0.75);
+      this.#scheduleGainCurve(outGain, makeCurve(false), startAt + dur * 0.25, dur * 0.75);
     } else if (style === 'DROP_SWAP') {
       // Rising HPF sweep + echo wash on A -> Hard slam drop into B!
       outDeck.strip.setColorFilter(0.75, startAt, dur * 0.65);
@@ -1203,12 +1320,12 @@ export class ProMixerEngine {
       inGain.linearRampToValueAtTime(1.0, startAt + dur * 0.55);
     } else if (style === 'PERCUSSION_BRIDGE') {
       this.#schedulePercussionBridge(startAt, plan.outBpm, plan.bars);
-      outGain.setValueCurveAtTime(makeCurve(false), startAt, dur);
-      inGain.setValueCurveAtTime(makeCurve(true), startAt, dur);
+      this.#scheduleGainCurve(outGain, makeCurve(false), startAt, dur);
+      this.#scheduleGainCurve(inGain, makeCurve(true), startAt, dur);
     } else {
       // BREAKDOWN_BRIDGE
-      outGain.setValueCurveAtTime(makeCurve(false), startAt, dur);
-      inGain.setValueCurveAtTime(makeCurve(true), startAt, dur);
+      this.#scheduleGainCurve(outGain, makeCurve(false), startAt, dur);
+      this.#scheduleGainCurve(inGain, makeCurve(true), startAt, dur);
     }
 
     // Smoothly ramp incoming track tempo back toward its natural BPM after transition finishes if needed
@@ -1347,6 +1464,7 @@ export class ProMixerEngine {
    * Supports all 14 Phase 5 templates + stem curves + 3-band EQ kills + spinback/stutter + genre drums.
    */
   async executeRecipe(outDeckId, inDeckId, recipe) {
+    if (!this.ctx) return null;
     const outDeck = this.decks[outDeckId];
     const inDeck = this.decks[inDeckId];
     if (!outDeck || !inDeck || !inDeck.buffer) return { startAt: this.ctx.currentTime, endAt: this.ctx.currentTime + 4 };
@@ -1653,7 +1771,7 @@ export class ProMixerEngine {
 
   async triggerSpinback(deckId) {
     const deck = this.decks[deckId];
-    if (!deck?.playing) return;
+    if (!deck?.playing || !this.ctx) return;
     const now = this.ctx.currentTime + 0.02;
     this.recordScheduledEvent({
       startAt: now,
@@ -1982,56 +2100,6 @@ export class ProMixerEngine {
     return { startAt, endAt, durationBeats };
   }
 
-  async triggerLoopRoll(deckId, { durationBeats = 4 } = {}) {
-    const deck = this.decks[deckId];
-    if (!deck?.playing || !this.ctx || !deck.analysis) return null;
-    const now = this.ctx.currentTime;
-    const bpm = (deck.analysis?.bpm || 120) * (deck.rate || 1);
-    const beatSec = 60 / Math.max(55, bpm);
-    const durSec = durationBeats * beatSec;
-    const startAt = now + 0.03;
-    const endAt = startAt + durSec;
-
-    this.recordScheduledEvent({
-      startAt,
-      endAt,
-      category: 'loop',
-      deckId,
-      label: 'QUANTIZED LOOP ROLL',
-      detail: `${durationBeats}-beat stutter build (1/2 -> 1/4 -> 1/8) snapping to drop`,
-      params: { durationBeats },
-    });
-
-    const stretches = this.#getDeckStretches(deck);
-    if (stretches.length) {
-      const pos = this.getDeckPosition(deckId);
-      const halfBeat = beatSec * 0.5;
-      const quarterBeat = beatSec * 0.25;
-
-      await Promise.all(stretches.map((st) => st.schedule({
-        output: startAt,
-        outputTime: startAt,
-        loopStart: Math.max(0, pos),
-        loopEnd: Math.max(0, pos) + halfBeat,
-      })));
-
-      await Promise.all(stretches.map((st) => st.schedule({
-        output: startAt + durSec * 0.5,
-        outputTime: startAt + durSec * 0.5,
-        loopStart: Math.max(0, pos),
-        loopEnd: Math.max(0, pos) + quarterBeat,
-      })));
-
-      await Promise.all(stretches.map((st) => st.schedule({
-        output: endAt,
-        outputTime: endAt,
-        loopStart: 0,
-        loopEnd: 0,
-      })));
-    }
-    return { startAt, endAt, durationBeats };
-  }
-
   triggerRiserBuild(deckId, { durationBeats = 8, addImpactOnDrop = true } = {}) {
     const deck = this.decks[deckId];
     if (!deck?.playing || !this.ctx) return null;
@@ -2232,13 +2300,13 @@ export class ProMixerEngine {
   }
 
   setMasterFilter(hz) {
-    if (!this.masterFilter) return;
+    if (!this.masterFilter || !this.ctx) return;
     this.masterFilter.frequency.setTargetAtTime(Math.max(160, Math.min(20000, hz)), this.ctx.currentTime, 0.03);
   }
 
   setDeckEcho(deckId, amount) {
     const deck = this.decks[deckId];
-    if (!deck) return;
+    if (!deck || !this.ctx) return;
     const now = this.ctx.currentTime;
     deck.strip.echoSend.gain.cancelScheduledValues(now);
     deck.strip.echoSend.gain.setTargetAtTime(Math.max(0, Math.min(0.85, amount)), now, 0.04);
@@ -2246,7 +2314,7 @@ export class ProMixerEngine {
 
   setDeckReverb(deckId, amount) {
     const deck = this.decks[deckId];
-    if (!deck) return;
+    if (!deck || !this.ctx) return;
     const now = this.ctx.currentTime;
     deck.strip.reverbSend.gain.cancelScheduledValues(now);
     deck.strip.reverbSend.gain.setTargetAtTime(Math.max(0, Math.min(0.85, amount)), now, 0.04);
@@ -2262,17 +2330,28 @@ export class ProMixerEngine {
       return false;
     }
     this.recordChunks = [];
-    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
-    this.recorder = new MediaRecorder(this.recordDest.stream, { mimeType: mime, audioBitsPerSecond: 192000 });
+    const mimeCandidates = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/mp4;codecs=mp4a.40.2',
+      'audio/mp4',
+    ];
+    const mime = typeof MediaRecorder.isTypeSupported === 'function'
+      ? (mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '')
+      : '';
+    const recOpts = mime ? { mimeType: mime, audioBitsPerSecond: 192000 } : { audioBitsPerSecond: 192000 };
+    this.recorder = new MediaRecorder(this.recordDest.stream, recOpts);
     this.recorder.ondataavailable = (e) => {
       if (e.data && e.data.size) this.recordChunks.push(e.data);
     };
     this.recorder.onstop = () => {
-      const blob = new Blob(this.recordChunks, { type: this.recorder.mimeType || 'audio/webm' });
+      const outMime = this.recorder.mimeType || mime || 'audio/webm';
+      const ext = outMime.includes('mp4') ? 'm4a' : 'webm';
+      const blob = new Blob(this.recordChunks, { type: outMime });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `NOVA-DJ-Set-${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
+      a.download = `NOVA-DJ-Set-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
       document.body.append(a);
       a.click();
       a.remove();

@@ -15,7 +15,12 @@ export const AI_ROLE_CHAINS = {
   TRANSCRIBER: ['gemini', 'openai'],
 };
 
-const TIMEOUT_MS = process.env.VERCEL ? 12000 : 18000;
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+const DEFAULT_ANTHROPIC_MODEL = 'claude-opus-4-1-20250805';
+
+const TIMEOUT_MS = process.env.VERCEL ? 9000 : 12000;
+const DEFAULT_BUDGET_MS = process.env.VERCEL ? 16000 : 24000;
 
 export function getAiHealth(req = null) {
   const keys = req ? extractRequestKeys(req) : (() => {
@@ -27,9 +32,9 @@ export function getAiHealth(req = null) {
     };
   })();
 
-  const gemModel = process.env.GEMINI_PLANNER_MODEL || 'gemini-2.5-flash';
-  const oaiModel = process.env.OPENAI_PLANNER_MODEL || 'gpt-4o-mini';
-  const claudeModel = process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet-20241022';
+  const gemModel = process.env.GEMINI_PLANNER_MODEL || DEFAULT_GEMINI_MODEL;
+  const oaiModel = process.env.OPENAI_PLANNER_MODEL || DEFAULT_OPENAI_MODEL;
+  const claudeModel = process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL;
 
   return {
     providers: {
@@ -38,11 +43,11 @@ export function getAiHealth(req = null) {
       anthropic: { configured: Boolean(keys.anthropic), model: claudeModel },
     },
     roles: {
-      PLANNER: keys.gemini ? `gemini (${gemModel})` : keys.anthropic ? 'claude-opus' : keys.openai ? `openai (${oaiModel})` : 'deterministic-tsp',
-      LYRIC_UNDERSTANDER: keys.gemini ? 'gemini-flash-lite' : keys.openai ? oaiModel : keys.anthropic ? 'claude' : 'heuristic',
-      AUDIO_LISTENER: keys.gemini ? 'gemini-multimodal' : 'acoustic-dsp-metrics',
-      CRITIC: keys.gemini ? 'gemini-critic' : keys.openai ? oaiModel : keys.anthropic ? 'claude' : 'validator-only',
-      TRANSCRIBER: keys.gemini ? 'gemini-transcribe' : keys.openai ? 'whisper-1' : 'worker-whisperx',
+      PLANNER: keys.gemini ? `gemini (${gemModel})` : keys.anthropic ? `anthropic (${claudeModel})` : keys.openai ? `openai (${oaiModel})` : 'deterministic-tsp',
+      LYRIC_UNDERSTANDER: keys.gemini ? `gemini (${gemModel})` : keys.openai ? `openai (${oaiModel})` : keys.anthropic ? `anthropic (${claudeModel})` : 'heuristic',
+      AUDIO_LISTENER: keys.gemini ? `gemini (${process.env.GEMINI_LISTENER_MODEL || gemModel})` : 'acoustic-dsp-metrics',
+      CRITIC: keys.gemini ? `gemini (${gemModel})` : keys.openai ? `openai (${oaiModel})` : keys.anthropic ? `anthropic (${claudeModel})` : 'validator-only',
+      TRANSCRIBER: keys.gemini ? `gemini (${gemModel})` : keys.openai ? `openai (${process.env.OPENAI_TRANSCRIBE_MODEL || 'whisper-1'})` : 'worker-whisperx',
     },
     multiProviderConfigured: Boolean(keys.gemini || keys.openai || keys.anthropic),
   };
@@ -115,24 +120,27 @@ async function callGeminiSingle({ apiKey, model, systemPrompt, userPrompt, audio
 }
 
 async function callGemini(opts) {
-  const primary = String(opts.model || process.env.GEMINI_PLANNER_MODEL || 'gemini-2.5-flash').replace(/^models\//, '');
+  const primary = String(opts.model || process.env.GEMINI_PLANNER_MODEL || DEFAULT_GEMINI_MODEL).replace(/^models\//, '');
   const fallbacks = [...new Set([
     primary,
-    'gemini-2.5-flash',
+    DEFAULT_GEMINI_MODEL,
     'gemini-flash-lite-latest',
-    'gemini-3-flash-preview',
-  ])];
-  const perMs = process.env.VERCEL ? 11500 : 15000;
+  ])].slice(0, 2);
+  const deadline = opts.deadline || (Date.now() + DEFAULT_BUDGET_MS);
   let lastErr;
   for (const m of fallbacks) {
+    const remaining = deadline - Date.now();
+    if (remaining < 1500) break;
+    const perMs = Math.min(TIMEOUT_MS, remaining);
     try {
       return await callGeminiSingle({ ...opts, model: m, attemptTimeoutMs: perMs });
     } catch (err) {
       lastErr = err;
       const msg = String(err?.message || '');
-      if (msg.includes('thinking') && opts.disableThinking !== false) {
+      const rem2 = deadline - Date.now();
+      if (msg.includes('thinking') && opts.disableThinking !== false && rem2 >= 1500) {
         try {
-          return await callGeminiSingle({ ...opts, model: m, disableThinking: false, attemptTimeoutMs: perMs });
+          return await callGeminiSingle({ ...opts, model: m, disableThinking: false, attemptTimeoutMs: Math.min(TIMEOUT_MS, rem2) });
         } catch (err2) {
           lastErr = err2;
         }
@@ -143,8 +151,8 @@ async function callGemini(opts) {
   throw lastErr || new Error('Gemini models unavailable');
 }
 
-async function callOpenAI({ apiKey, model, systemPrompt, userPrompt, jsonMode = true, temperature = 0.25 }) {
-  const cleanModel = model || process.env.OPENAI_PLANNER_MODEL || 'gpt-4o-mini';
+async function callOpenAI({ apiKey, model, systemPrompt, userPrompt, jsonMode = true, temperature = 0.25, timeoutMs = TIMEOUT_MS }) {
+  const cleanModel = model || process.env.OPENAI_PLANNER_MODEL || DEFAULT_OPENAI_MODEL;
   const res = await fetchWithTimeout('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -161,7 +169,7 @@ async function callOpenAI({ apiKey, model, systemPrompt, userPrompt, jsonMode = 
         { role: 'user', content: userPrompt },
       ],
     }),
-  });
+  }, timeoutMs);
   if (!res.ok) {
     const errTxt = await res.text().catch(() => '');
     throw new Error(`OpenAI HTTP ${res.status}: ${errTxt.slice(0, 180)}`);
@@ -171,7 +179,7 @@ async function callOpenAI({ apiKey, model, systemPrompt, userPrompt, jsonMode = 
   return { model: cleanModel, text };
 }
 
-async function callOpenAIWhisper({ apiKey, audioBase64, filename = 'clip.wav', model = 'whisper-1' }) {
+async function callOpenAIWhisper({ apiKey, audioBase64, filename = 'clip.wav', model = 'whisper-1', timeoutMs = TIMEOUT_MS }) {
   const buf = Buffer.from(audioBase64, 'base64');
   const form = new FormData();
   form.append('file', new Blob([buf], { type: 'audio/wav' }), filename);
@@ -183,7 +191,7 @@ async function callOpenAIWhisper({ apiKey, audioBase64, filename = 'clip.wav', m
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}` },
     body: form,
-  });
+  }, timeoutMs);
   if (!res.ok) {
     const errTxt = await res.text().catch(() => '');
     throw new Error(`OpenAI Whisper HTTP ${res.status}: ${errTxt.slice(0, 180)}`);
@@ -191,8 +199,8 @@ async function callOpenAIWhisper({ apiKey, audioBase64, filename = 'clip.wav', m
   return res.json();
 }
 
-async function callAnthropic({ apiKey, model, systemPrompt, userPrompt, temperature = 0.25 }) {
-  const cleanModel = model || 'claude-opus-4-1-20250805';
+async function callAnthropic({ apiKey, model, systemPrompt, userPrompt, temperature = 0.25, timeoutMs = TIMEOUT_MS }) {
+  const cleanModel = model || process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL;
   const res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -207,7 +215,7 @@ async function callAnthropic({ apiKey, model, systemPrompt, userPrompt, temperat
       ...(systemPrompt ? { system: systemPrompt } : {}),
       messages: [{ role: 'user', content: userPrompt }],
     }),
-  });
+  }, timeoutMs);
   if (!res.ok) {
     const errTxt = await res.text().catch(() => '');
     throw new Error(`Anthropic HTTP ${res.status}: ${errTxt.slice(0, 180)}`);
@@ -231,6 +239,7 @@ export async function invokeAiRole({
   preferredProviders = null,
   expectJson = true,
   temperature = 0.25,
+  budgetMs = DEFAULT_BUDGET_MS,
 }) {
   const keys = extractRequestKeys(req);
   const roleChain = role === 'PLANNER' ? getConfiguredPlannerChain() : (AI_ROLE_CHAINS[role] || ['gemini', 'openai', 'anthropic']);
@@ -239,8 +248,15 @@ export async function invokeAiRole({
     return Boolean(keys[p]);
   });
 
+  const deadline = Date.now() + Math.min(26000, Math.max(3000, Number(budgetMs) || DEFAULT_BUDGET_MS));
   const trace = [];
   for (const provider of chain) {
+    const remaining = deadline - Date.now();
+    if (remaining < 1500) {
+      trace.push({ provider, ok: false, ms: 0, error: 'Timeout budget exhausted' });
+      break;
+    }
+    const callTimeoutMs = Math.min(TIMEOUT_MS, remaining);
     const t0 = Date.now();
     try {
       let out;
@@ -249,6 +265,7 @@ export async function invokeAiRole({
           apiKey: keys.openai,
           audioBase64,
           model: process.env.OPENAI_TRANSCRIBE_MODEL || 'whisper-1',
+          timeoutMs: callTimeoutMs,
         });
         const lines = (w.segments || []).map((s) => ({
           start_sec: Math.round((s.start || 0) * 100) / 100,
@@ -264,8 +281,8 @@ export async function invokeAiRole({
       if (provider === 'gemini') {
         const defaultGemModel =
           role === 'PLANNER'
-            ? (process.env.GEMINI_PLANNER_MODEL || 'gemini-2.5-flash')
-            : (process.env.GEMINI_LISTENER_MODEL || 'gemini-2.5-flash');
+            ? (process.env.GEMINI_PLANNER_MODEL || DEFAULT_GEMINI_MODEL)
+            : (process.env.GEMINI_LISTENER_MODEL || DEFAULT_GEMINI_MODEL);
         out = await callGemini({
           apiKey: keys.gemini,
           model: defaultGemModel,
@@ -275,23 +292,26 @@ export async function invokeAiRole({
           audioMime,
           jsonMode: expectJson,
           temperature,
+          deadline,
         });
       } else if (provider === 'openai') {
         out = await callOpenAI({
           apiKey: keys.openai,
-          model: process.env.OPENAI_PLANNER_MODEL || 'gpt-4.1-mini',
+          model: process.env.OPENAI_PLANNER_MODEL || DEFAULT_OPENAI_MODEL,
           systemPrompt,
           userPrompt,
           jsonMode: expectJson,
           temperature,
+          timeoutMs: callTimeoutMs,
         });
       } else if (provider === 'anthropic') {
         out = await callAnthropic({
           apiKey: keys.anthropic,
-          model: process.env.ANTHROPIC_MODEL || 'claude-opus-4-1-20250805',
+          model: process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL,
           systemPrompt,
           userPrompt,
           temperature,
+          timeoutMs: callTimeoutMs,
         });
       }
 

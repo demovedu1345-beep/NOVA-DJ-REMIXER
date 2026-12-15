@@ -6,8 +6,17 @@ import { sanitizeApiKey } from './_lib/youtube.js';
 
 export default async function handler(req, res) {
   if (handlePreflight(req, res)) return;
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', 'GET');
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed' });
+  }
   loadServerEnv();
-  const db = await getDbHealth();
+  const rawDb = await getDbHealth();
+  const db = {
+    connected: Boolean(rawDb?.connected),
+    provider: rawDb?.provider || 'none',
+    mode: rawDb?.mode || 'browser-fallback',
+  };
   const ai = getAiHealth(req);
   const ytKey = sanitizeApiKey(process.env.YOUTUBE_API_KEY);
   const validYtKey = ytKey.length >= 20 && /^AIza/i.test(ytKey);

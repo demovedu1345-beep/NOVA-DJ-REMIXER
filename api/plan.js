@@ -205,17 +205,24 @@ export default async function handler(req, res) {
       let validation = validateSetPlan(planJson, songsMap);
       if (!validation.valid) {
         retryCount = 1;
+        const failoverChain = [
+          providerUsed,
+          ...['gemini', 'openai', 'anthropic'].filter((p) => p !== providerUsed),
+        ];
         const retryCall = await invokeAiRole({
           role: 'PLANNER',
           req,
           temperature: 0.6,
           systemPrompt: PLANNER_SYSTEM_PROMPT,
-          preferredProviders: [providerUsed],
+          preferredProviders: failoverChain,
+          budgetMs: 11000,
           userPrompt: `${JSON.stringify(promptPayload)}\n\nPREVIOUS OUTPUT FAILED DETERMINISTIC VALIDATION:\n${validation.errors.join('\n')}\nFix EVERY validation error strictly and return ONLY corrected JSON.`,
         });
         plannerTrace.push(...(retryCall.trace || []));
         if (retryCall.ok && retryCall.data) {
           planJson = retryCall.data;
+          providerUsed = retryCall.provider;
+          modelUsed = retryCall.model;
           validation = validateSetPlan(planJson, songsMap);
         }
       }
@@ -253,7 +260,10 @@ export default async function handler(req, res) {
         plannerSource: `${providerUsed.toUpperCase()} (${modelUsed}) + Rule Validator`,
       };
       finalPlan.validation = validateSetPlan(finalPlan, songsMap);
-      aiUsed = true;
+      aiUsed = Boolean(validation.valid || cleanTransitions.some((t) => !t.fallbackUsed));
+      if (!finalPlan.validation?.valid) {
+        aiError = (finalPlan.validation?.errors || []).join('; ') || 'Set plan validation failed';
+      }
     } else {
       aiError = plannerTrace.map((t) => `${t.provider}: ${t.error || 'skipped'}`).join(' | ');
     }
@@ -264,6 +274,7 @@ export default async function handler(req, res) {
 
   return sendJson(res, 200, {
     ok: true,
+    valid: Boolean(finalPlan.validation?.valid ?? true),
     aiUsed,
     opusUsed: providerUsed === 'anthropic',
     provider: providerUsed,

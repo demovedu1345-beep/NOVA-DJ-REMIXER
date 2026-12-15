@@ -2,6 +2,8 @@ import Foundation
 import Capacitor
 import AVFoundation
 import MediaPlayer
+import UIKit
+import WebKit
 
 struct AudifyNativeSegment {
     let songId: String
@@ -25,7 +27,8 @@ public class AudifyAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "seek", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "next", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "previous", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "getState", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getApiOrigin", returnType: CAPPluginReturnPromise)
     ]
 
     private var player: AVPlayer?
@@ -36,11 +39,15 @@ public class AudifyAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     private var boundaryObserver: Any?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var failedObserver: NSObjectProtocol?
+    private var statusObservation: NSKeyValueObservation?
+    private var artworkTask: URLSessionDataTask?
     private var remoteConfigured = false
 
     public override func load() {
         configureAudioSession()
         configureRemoteCommands()
+        installApiOriginShim()
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleInterruption(_:)),
@@ -100,6 +107,50 @@ public class AudifyAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             self?.seekInternal(seconds: posEvent.positionTime)
             return .success
         }
+    }
+
+    private func resolvedApiOrigin() -> String {
+        let raw = getConfig().getString("apiOrigin") ?? "https://audify-ai-dj.vercel.app"
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+    }
+
+    private func installApiOriginShim() {
+        let origin = resolvedApiOrigin()
+        guard let originJsonData = try? JSONSerialization.data(withJSONObject: [origin]),
+              let originJsonArr = String(data: originJsonData, encoding: .utf8) else { return }
+        let shimSource = """
+        (function(){
+          if(window.__AUDIFY_API_SHIM__)return;
+          window.__AUDIFY_API_SHIM__=true;
+          var apiOrigin=(\(originJsonArr))[0];
+          window.__AUDIFY_API_ORIGIN__=apiOrigin;
+          var origFetch=window.fetch;
+          if(typeof origFetch==='function'&&(location.origin==='https://localhost'||location.origin==='capacitor://localhost'||location.origin==='http://localhost')){
+            window.fetch=function(input,init){
+              try{
+                var url=typeof input==='string'?input:(input&&input.url?input.url:'');
+                if(url&&url.indexOf('/api/')===0){
+                  var nextUrl=apiOrigin+url;
+                  var nextInit=init?Object.assign({},init):{};
+                  if(!nextInit.credentials)nextInit.credentials='include';
+                  return origFetch.call(this,typeof input==='string'?nextUrl:new Request(nextUrl,input),nextInit);
+                }
+              }catch(e){}
+              return origFetch.call(this,input,init);
+            };
+          }
+        })();
+        """
+        DispatchQueue.main.async { [weak self] in
+            guard let ucc = self?.bridge?.webView?.configuration.userContentController else { return }
+            let script = WKUserScript(source: shimSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            ucc.addUserScript(script)
+            self?.bridge?.eval(js: shimSource)
+        }
+    }
+
+    @objc func getApiOrigin(_ call: CAPPluginCall) {
+        call.resolve(["apiOrigin": resolvedApiOrigin()])
     }
 
     @objc func loadQueue(_ call: CAPPluginCall) {
@@ -217,6 +268,22 @@ public class AudifyAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             player?.seek(to: startTime, toleranceBefore: .zero, toleranceAfter: .zero)
         }
 
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+            DispatchQueue.main.async {
+                guard let self = self, self.player?.currentItem === observedItem else { return }
+                switch observedItem.status {
+                case .readyToPlay:
+                    self.emitState((autoplay && !self.userPaused) ? "PLAYING" : "READY")
+                case .failed:
+                    let msg = observedItem.error?.localizedDescription ?? "AVPlayerItem failed to load"
+                    self.notifyListeners("audioError", data: ["message": msg])
+                    self.emitState("ERROR")
+                default:
+                    break
+                }
+            }
+        }
+
         // Enforce Audify DJ exit_sec natively even when JS WebView is suspended
         if let endSec = seg.endSec, endSec > seg.startSec {
             let boundary = CMTime(seconds: endSec, preferredTimescale: 600)
@@ -236,6 +303,16 @@ public class AudifyAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             self?.advanceQueue(step: 1)
         }
 
+        failedObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] note in
+            let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            self?.notifyListeners("audioError", data: ["message": err?.localizedDescription ?? "Failed to play to end"])
+            self?.emitState("ERROR")
+        }
+
         timeObserver = player?.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 1.0, preferredTimescale: 10),
             queue: .main
@@ -245,9 +322,8 @@ public class AudifyAudioPlugin: CAPPlugin, CAPBridgedPlugin {
 
         if autoplay {
             player?.play()
-            emitState("PLAYING")
         } else {
-            emitState("READY")
+            player?.pause()
         }
         updateNowPlayingMetadata(seg)
     }
@@ -293,7 +369,9 @@ public class AudifyAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func updateNowPlayingMetadata(_ seg: AudifyNativeSegment) {
-        var info: [String: Any] = [
+        artworkTask?.cancel()
+        artworkTask = nil
+        let info: [String: Any] = [
             MPMediaItemPropertyTitle: seg.title,
             MPMediaItemPropertyArtist: seg.artist,
             MPMediaItemPropertyAlbumTitle: "Audify AI DJ",
@@ -302,6 +380,22 @@ public class AudifyAudioPlugin: CAPPlugin, CAPBridgedPlugin {
             MPNowPlayingInfoPropertyPlaybackRate: userPaused ? 0.0 : 1.0
         ]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+
+        if let artStr = seg.artworkUrl, !artStr.isEmpty, artStr != "null", let artUrl = URL(string: artStr) {
+            let expectedId = seg.songId
+            artworkTask = URLSession.shared.dataTask(with: artUrl) { [weak self] data, _, _ in
+                guard let data = data, let image = UIImage(data: data) else { return }
+                DispatchQueue.main.async {
+                    guard let self = self,
+                          self.currentIndex < self.queue.count,
+                          self.queue[self.currentIndex].songId == expectedId else { return }
+                    var currentInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+                    currentInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                    MPNowPlayingInfoCenter.default().nowPlayingInfo = currentInfo
+                }
+            }
+            artworkTask?.resume()
+        }
     }
 
     private func updateNowPlayingPosition(_ seconds: Double) {
@@ -350,6 +444,10 @@ public class AudifyAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func cleanupObservers() {
+        statusObservation?.invalidate()
+        statusObservation = nil
+        artworkTask?.cancel()
+        artworkTask = nil
         if let obs = boundaryObserver {
             player?.removeTimeObserver(obs)
             boundaryObserver = nil
@@ -361,6 +459,10 @@ public class AudifyAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         if let obs = endObserver {
             NotificationCenter.default.removeObserver(obs)
             endObserver = nil
+        }
+        if let obs = failedObserver {
+            NotificationCenter.default.removeObserver(obs)
+            failedObserver = nil
         }
     }
 

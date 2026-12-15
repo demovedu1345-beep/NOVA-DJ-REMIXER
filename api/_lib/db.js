@@ -10,6 +10,17 @@ function isPostgresUrl(val) {
   return typeof val === 'string' && /^postgres(?:ql)?:\/\//i.test(val.trim());
 }
 
+function numOrNull(v) {
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function numOrDefault(v, def) {
+  const n = numOrNull(v);
+  return n !== null ? n : def;
+}
+
 function findMatchingEnv(suffixes) {
   const entries = Object.entries(process.env);
   for (const suffix of suffixes) {
@@ -118,7 +129,8 @@ function detectConfig() {
 
 function getPool(pgUrl) {
   if (!pgPool) {
-    const needsSsl = !/localhost|127\.0\.0\.1/i.test(pgUrl);
+    const sslDisabled = /[?&]sslmode=disable(?:&|$)/i.test(pgUrl);
+    const needsSsl = !sslDisabled && !/localhost|127\.0\.0\.1/i.test(pgUrl);
     pgPool = new Pool({
       connectionString: pgUrl,
       max: 4,
@@ -256,11 +268,13 @@ async function tursoPipeline(cfg, statements) {
     const result = r.response?.result;
     if (!result) return [];
     const cols = (result.cols || []).map((c) => c.name);
-    return (result.rows || []).map((row) => {
+    const out = (result.rows || []).map((row) => {
       const obj = {};
       cols.forEach((col, i) => { obj[col] = fromTursoVal(row[i]); });
       return obj;
     });
+    out.affectedRowCount = Number(result.affected_row_count || 0);
+    return out;
   });
 }
 
@@ -439,13 +453,13 @@ export async function upsertTracks(tracks) {
             t.artwork || null,
             t.streamUrl || null,
             Number(t.durationSec) || 0,
-            Number.isFinite(Number(t.bpm)) ? Number(t.bpm) : null,
+            numOrNull(t.bpm),
             t.key || null,
             t.camelot || null,
-            Number.isFinite(Number(t.energy)) ? Number(t.energy) : 6,
-            Number.isFinite(Number(t.lufs)) ? Number(t.lufs) : null,
-            Number.isFinite(Number(t.entrySec)) ? Number(t.entrySec) : 0,
-            Number.isFinite(Number(t.exitSec)) ? Number(t.exitSec) : null,
+            numOrDefault(t.energy, 6),
+            numOrNull(t.lufs),
+            numOrDefault(t.entrySec, 0),
+            numOrNull(t.exitSec),
             Boolean(t.playFull),
             t.heat ? JSON.stringify(t.heat) : null,
             t.sections ? JSON.stringify(t.sections) : null,
@@ -467,13 +481,19 @@ export async function upsertTracks(tracks) {
         ON CONFLICT(track_id) DO UPDATE SET
           title = COALESCE(NULLIF(excluded.title, ''), nova_tracks.title),
           artist = COALESCE(NULLIF(excluded.artist, ''), nova_tracks.artist),
+          artwork = COALESCE(NULLIF(excluded.artwork, ''), nova_tracks.artwork),
+          stream_url = COALESCE(NULLIF(excluded.stream_url, ''), nova_tracks.stream_url),
           duration_sec = MAX(nova_tracks.duration_sec, excluded.duration_sec),
           bpm = COALESCE(excluded.bpm, nova_tracks.bpm),
           musical_key = COALESCE(excluded.musical_key, nova_tracks.musical_key),
           camelot = COALESCE(excluded.camelot, nova_tracks.camelot),
+          energy = COALESCE(excluded.energy, nova_tracks.energy),
+          lufs = COALESCE(excluded.lufs, nova_tracks.lufs),
           entry_sec = CASE WHEN nova_tracks.cue_votes > 0 AND excluded.cue_confidence <> 'user' THEN nova_tracks.entry_sec ELSE COALESCE(excluded.entry_sec, nova_tracks.entry_sec) END,
           exit_sec = CASE WHEN nova_tracks.cue_votes > 0 AND excluded.cue_confidence <> 'user' THEN nova_tracks.exit_sec ELSE COALESCE(excluded.exit_sec, nova_tracks.exit_sec) END,
           heat_json = COALESCE(excluded.heat_json, nova_tracks.heat_json),
+          sections_json = COALESCE(excluded.sections_json, nova_tracks.sections_json),
+          cue_confidence = CASE WHEN excluded.cue_confidence = 'user' THEN 'user' ELSE nova_tracks.cue_confidence END,
           updated_at = CURRENT_TIMESTAMP`,
         args: [
           String(t.id),
@@ -484,13 +504,13 @@ export async function upsertTracks(tracks) {
           t.artwork || null,
           t.streamUrl || null,
           Number(t.durationSec) || 0,
-          Number.isFinite(Number(t.bpm)) ? Number(t.bpm) : null,
+          numOrNull(t.bpm),
           t.key || null,
           t.camelot || null,
-          Number.isFinite(Number(t.energy)) ? Number(t.energy) : 6,
-          Number.isFinite(Number(t.lufs)) ? Number(t.lufs) : null,
-          Number.isFinite(Number(t.entrySec)) ? Number(t.entrySec) : 0,
-          Number.isFinite(Number(t.exitSec)) ? Number(t.exitSec) : null,
+          numOrDefault(t.energy, 6),
+          numOrNull(t.lufs),
+          numOrDefault(t.entrySec, 0),
+          numOrNull(t.exitSec),
           Boolean(t.playFull),
           t.heat ? JSON.stringify(t.heat) : null,
           t.sections ? JSON.stringify(t.sections) : null,
@@ -519,12 +539,13 @@ export async function upsertTracks(tracks) {
         artwork: t.artwork || null,
         stream_url: t.streamUrl || null,
         duration_sec: Number(t.durationSec) || 0,
-        bpm: Number.isFinite(Number(t.bpm)) ? Number(t.bpm) : null,
+        bpm: numOrNull(t.bpm),
         musical_key: t.key || null,
         camelot: t.camelot || null,
-        energy: Number.isFinite(Number(t.energy)) ? Number(t.energy) : 6,
-        entry_sec: Number.isFinite(Number(t.entrySec)) ? Number(t.entrySec) : 0,
-        exit_sec: Number.isFinite(Number(t.exitSec)) ? Number(t.exitSec) : null,
+        energy: numOrDefault(t.energy, 6),
+        lufs: numOrNull(t.lufs),
+        entry_sec: numOrDefault(t.entrySec, 0),
+        exit_sec: numOrNull(t.exitSec),
         play_full: Boolean(t.playFull),
         heat_json: t.heat || null,
         sections_json: t.sections || null,
@@ -623,7 +644,7 @@ export async function getTracksByIds(ids) {
 
 export async function searchCachedTracks(query, limit = 12) {
   const cfg = detectConfig();
-  if (cfg.provider !== 'postgres' && cfg.provider !== 'turso') return [];
+  if (cfg.provider === 'none') return [];
   try {
     const pattern = `%${query}%`;
     let rows = [];
@@ -638,7 +659,7 @@ export async function searchCachedTracks(query, limit = 12) {
         [pattern, limit]
       );
       rows = res.rows;
-    } else {
+    } else if (cfg.provider === 'turso') {
       await ensureTursoSchema(cfg);
       [rows] = await tursoPipeline(cfg, [
         {
@@ -646,6 +667,14 @@ export async function searchCachedTracks(query, limit = 12) {
           args: [pattern, pattern, limit],
         },
       ]);
+    } else if (cfg.provider === 'supabase') {
+      const qEnc = encodeURIComponent(`*${query}*`);
+      rows = await supabaseReq(
+        cfg,
+        `nova_tracks?or=(title.ilike.${qEnc},artist.ilike.${qEnc})&order=cue_votes.desc,updated_at.desc&limit=${limit}`
+      ) || [];
+    } else {
+      return [];
     }
     return rows.map((r) => ({
       ...mapTrackRow(r),
@@ -662,6 +691,7 @@ export async function searchCachedTracks(query, limit = 12) {
 export async function getCachedPlaylist(playlistId, maxAgeHours = 24) {
   const cfg = detectConfig();
   if (cfg.provider === 'none') return null;
+  const ageHrs = Math.max(1, Number(maxAgeHours) || 24);
   try {
     if (cfg.provider === 'postgres') {
       const pool = getPool(cfg.pgUrl);
@@ -669,7 +699,7 @@ export async function getCachedPlaylist(playlistId, maxAgeHours = 24) {
       const { rows } = await pool.query(
         `SELECT * FROM nova_playlists
          WHERE playlist_id = $1 AND updated_at > NOW() - ($2 || ' hours')::INTERVAL`,
-        [playlistId, String(maxAgeHours)]
+        [playlistId, String(ageHrs)]
       );
       if (!rows.length) return null;
       const r = rows[0];
@@ -686,7 +716,10 @@ export async function getCachedPlaylist(playlistId, maxAgeHours = 24) {
     if (cfg.provider === 'turso') {
       await ensureTursoSchema(cfg);
       const [rows] = await tursoPipeline(cfg, [
-        { sql: `SELECT * FROM nova_playlists WHERE playlist_id = ? LIMIT 1`, args: [playlistId] },
+        {
+          sql: `SELECT * FROM nova_playlists WHERE playlist_id = ? AND datetime(updated_at) > datetime('now', ?) LIMIT 1`,
+          args: [playlistId, `-${ageHrs} hours`],
+        },
       ]);
       if (!rows.length) return null;
       const r = rows[0];
@@ -703,6 +736,24 @@ export async function getCachedPlaylist(playlistId, maxAgeHours = 24) {
     if (cfg.provider === 'kv') {
       const raw = await kvCmd(cfg, ['GET', `nova:playlist:${playlistId}`]);
       return raw ? { ...JSON.parse(raw), cached: true } : null;
+    }
+    if (cfg.provider === 'supabase') {
+      const cutoff = new Date(Date.now() - ageHrs * 3600 * 1000).toISOString();
+      const rows = await supabaseReq(
+        cfg,
+        `nova_playlists?playlist_id=eq.${encodeURIComponent(playlistId)}&updated_at=gt.${encodeURIComponent(cutoff)}&limit=1`
+      );
+      if (!Array.isArray(rows) || !rows.length) return null;
+      const r = rows[0];
+      return {
+        playlistId: r.playlist_id,
+        title: r.title,
+        channel: r.channel,
+        artwork: r.artwork,
+        count: r.item_count,
+        results: safeParseJson(r.items_json, []),
+        cached: true,
+      };
     }
   } catch (err) {
     console.warn('getCachedPlaylist skipped:', err?.message);
@@ -763,6 +814,22 @@ export async function saveCachedPlaylist(playlist) {
       await kvCmd(cfg, ['SET', `nova:playlist:${playlist.playlistId}`, JSON.stringify(playlist), 'EX', 60 * 60 * 24]);
       return true;
     }
+    if (cfg.provider === 'supabase') {
+      await supabaseReq(cfg, 'nova_playlists?on_conflict=playlist_id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{
+          playlist_id: playlist.playlistId,
+          title: playlist.title || 'YouTube Playlist',
+          channel: playlist.channel || 'YouTube',
+          artwork: playlist.artwork || '',
+          item_count: playlist.results?.length || 0,
+          items_json: playlist.results || [],
+          updated_at: new Date().toISOString(),
+        }]),
+      });
+      return true;
+    }
   } catch (err) {
     console.warn('saveCachedPlaylist skipped:', err?.message);
   }
@@ -772,6 +839,11 @@ export async function saveCachedPlaylist(playlist) {
 export async function updateTrackCue(payload) {
   const cfg = detectConfig();
   if (cfg.provider === 'none' || !payload?.trackId) return { persisted: false };
+  const fromSec = numOrNull(payload.fromSec);
+  const toSec = numOrNull(payload.toSec);
+  const entrySec = numOrNull(payload.entrySec);
+  const exitSec = numOrNull(payload.exitSec);
+  const bpm = numOrNull(payload.bpm);
   try {
     if (cfg.provider === 'postgres') {
       const pool = getPool(cfg.pgUrl);
@@ -783,12 +855,12 @@ export async function updateTrackCue(payload) {
           String(payload.trackId),
           String(payload.sessionId || 'anon'),
           String(payload.action || 'cue'),
-          Number.isFinite(Number(payload.fromSec)) ? Number(payload.fromSec) : null,
-          Number.isFinite(Number(payload.toSec)) ? Number(payload.toSec) : null,
+          fromSec,
+          toSec,
           payload.rating ? String(payload.rating) : null,
         ]
       );
-      if (Number.isFinite(Number(payload.entrySec)) || Number.isFinite(Number(payload.exitSec))) {
+      if (entrySec !== null || exitSec !== null) {
         await pool.query(
           `UPDATE nova_tracks
            SET entry_sec = COALESCE($2, entry_sec),
@@ -803,9 +875,9 @@ export async function updateTrackCue(payload) {
            WHERE track_id = $1`,
           [
             String(payload.trackId),
-            Number.isFinite(Number(payload.entrySec)) ? Number(payload.entrySec) : null,
-            Number.isFinite(Number(payload.exitSec)) ? Number(payload.exitSec) : null,
-            Number.isFinite(Number(payload.bpm)) ? Number(payload.bpm) : null,
+            entrySec,
+            exitSec,
+            bpm,
             payload.key || null,
             payload.camelot || null,
             payload.heat ? JSON.stringify(payload.heat) : null,
@@ -823,13 +895,13 @@ export async function updateTrackCue(payload) {
             String(payload.trackId),
             String(payload.sessionId || 'anon'),
             String(payload.action || 'cue'),
-            Number.isFinite(Number(payload.fromSec)) ? Number(payload.fromSec) : null,
-            Number.isFinite(Number(payload.toSec)) ? Number(payload.toSec) : null,
+            fromSec,
+            toSec,
             payload.rating ? String(payload.rating) : null,
           ],
         },
       ];
-      if (Number.isFinite(Number(payload.entrySec)) || Number.isFinite(Number(payload.exitSec))) {
+      if (entrySec !== null || exitSec !== null) {
         stmts.push({
           sql: `UPDATE nova_tracks
                 SET entry_sec = COALESCE(?, entry_sec), exit_sec = COALESCE(?, exit_sec),
@@ -838,9 +910,9 @@ export async function updateTrackCue(payload) {
                     cue_votes = cue_votes + 1, cue_confidence = 'user', updated_at = CURRENT_TIMESTAMP
                 WHERE track_id = ?`,
           args: [
-            Number.isFinite(Number(payload.entrySec)) ? Number(payload.entrySec) : null,
-            Number.isFinite(Number(payload.exitSec)) ? Number(payload.exitSec) : null,
-            Number.isFinite(Number(payload.bpm)) ? Number(payload.bpm) : null,
+            entrySec,
+            exitSec,
+            bpm,
             payload.key || null,
             payload.camelot || null,
             payload.heat ? JSON.stringify(payload.heat) : null,
@@ -855,15 +927,44 @@ export async function updateTrackCue(payload) {
       const existingRaw = await kvCmd(cfg, ['GET', `nova:track:${payload.trackId}`]);
       if (existingRaw) {
         const track = JSON.parse(existingRaw);
-        if (Number.isFinite(Number(payload.entrySec))) track.entrySec = Number(payload.entrySec);
-        if (Number.isFinite(Number(payload.exitSec))) track.exitSec = Number(payload.exitSec);
-        if (Number.isFinite(Number(payload.bpm))) track.bpm = Number(payload.bpm);
+        if (entrySec !== null) track.entrySec = entrySec;
+        if (exitSec !== null) track.exitSec = exitSec;
+        if (bpm !== null) track.bpm = bpm;
         if (payload.key) track.key = payload.key;
         if (payload.camelot) track.camelot = payload.camelot;
         track.cueConfidence = 'user';
         await kvCmd(cfg, ['SET', `nova:track:${payload.trackId}`, JSON.stringify(track)]);
       }
       return { persisted: true, provider: 'kv' };
+    }
+    if (cfg.provider === 'supabase') {
+      await supabaseReq(cfg, 'nova_cue_feedback', {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify([{
+          track_id: String(payload.trackId),
+          session_id: String(payload.sessionId || 'anon'),
+          action: String(payload.action || 'cue'),
+          from_sec: fromSec,
+          to_sec: toSec,
+          rating: payload.rating ? String(payload.rating) : null,
+        }]),
+      });
+      if (entrySec !== null || exitSec !== null) {
+        const patch = { cue_confidence: 'user', updated_at: new Date().toISOString() };
+        if (entrySec !== null) patch.entry_sec = entrySec;
+        if (exitSec !== null) patch.exit_sec = exitSec;
+        if (bpm !== null) patch.bpm = bpm;
+        if (payload.key) patch.musical_key = payload.key;
+        if (payload.camelot) patch.camelot = payload.camelot;
+        if (payload.heat) patch.heat_json = payload.heat;
+        await supabaseReq(cfg, `nova_tracks?track_id=eq.${encodeURIComponent(String(payload.trackId))}`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify(patch),
+        });
+      }
+      return { persisted: true, provider: 'supabase' };
     }
   } catch (err) {
     console.warn('updateTrackCue skipped:', err?.message);
@@ -921,6 +1022,23 @@ export async function listSavedSets(sessionId) {
       const raw = await kvCmd(cfg, ['GET', `nova:sets:${sessionId || 'anon'}`]);
       return { persisted: true, sets: raw ? JSON.parse(raw) : [] };
     }
+    if (cfg.provider === 'supabase') {
+      const sid = encodeURIComponent(String(sessionId || 'anon'));
+      const rows = await supabaseReq(
+        cfg,
+        `nova_sets?or=(session_id.eq.${sid},session_id.eq.public)&order=created_at.desc&limit=30`
+      ) || [];
+      return {
+        persisted: true,
+        sets: rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          vibe: safeParseJson(r.vibe_json, {}),
+          tracks: safeParseJson(r.tracks_json, []),
+          createdAt: r.created_at,
+        })),
+      };
+    }
   } catch (err) {
     console.warn('listSavedSets skipped:', err?.message);
   }
@@ -976,6 +1094,20 @@ export async function saveSetRecord(setObj) {
       await kvCmd(cfg, ['SET', key, JSON.stringify(next)]);
       return { persisted: true, set: setObj };
     }
+    if (cfg.provider === 'supabase') {
+      await supabaseReq(cfg, 'nova_sets?on_conflict=id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{
+          id: String(setObj.id),
+          session_id: String(setObj.sessionId || 'anon'),
+          name: String(setObj.name || 'NOVA Set'),
+          vibe_json: setObj.vibe || {},
+          tracks_json: setObj.tracks || [],
+        }]),
+      });
+      return { persisted: true, set: setObj };
+    }
   } catch (err) {
     console.warn('saveSetRecord skipped:', err?.message);
   }
@@ -984,39 +1116,51 @@ export async function saveSetRecord(setObj) {
 
 export async function deleteSetRecord(id, sessionId) {
   const cfg = detectConfig();
-  if (cfg.provider === 'none') return { deleted: false };
+  if (cfg.provider === 'none') return { deleted: false, deletedCount: 0 };
   try {
     if (cfg.provider === 'postgres') {
       const pool = getPool(cfg.pgUrl);
       await ensurePgSchema(pool);
-      await pool.query('DELETE FROM nova_sets WHERE id = $1 AND session_id = $2', [
+      const res = await pool.query('DELETE FROM nova_sets WHERE id = $1 AND session_id = $2', [
         String(id),
         String(sessionId || 'anon'),
       ]);
-      return { deleted: true };
+      const count = res?.rowCount || 0;
+      return { deleted: count > 0, deletedCount: count };
     }
     if (cfg.provider === 'turso') {
       await ensureTursoSchema(cfg);
-      await tursoPipeline(cfg, [
+      const [res] = await tursoPipeline(cfg, [
         {
           sql: `DELETE FROM nova_sets WHERE id = ? AND session_id = ?`,
           args: [String(id), String(sessionId || 'anon')],
         },
       ]);
-      return { deleted: true };
+      const count = res?.affectedRowCount || 0;
+      return { deleted: count > 0, deletedCount: count };
     }
     if (cfg.provider === 'kv') {
       const key = `nova:sets:${sessionId || 'anon'}`;
       const raw = await kvCmd(cfg, ['GET', key]);
       const list = raw ? JSON.parse(raw) : [];
       const next = list.filter((s) => s.id !== id);
-      await kvCmd(cfg, ['SET', key, JSON.stringify(next)]);
-      return { deleted: true };
+      const count = list.length - next.length;
+      if (count > 0) await kvCmd(cfg, ['SET', key, JSON.stringify(next)]);
+      return { deleted: count > 0, deletedCount: count };
+    }
+    if (cfg.provider === 'supabase') {
+      const rows = await supabaseReq(
+        cfg,
+        `nova_sets?id=eq.${encodeURIComponent(String(id))}&session_id=eq.${encodeURIComponent(String(sessionId || 'anon'))}`,
+        { method: 'DELETE', headers: { Prefer: 'return=representation' } }
+      );
+      const count = Array.isArray(rows) ? rows.length : 0;
+      return { deleted: count > 0, deletedCount: count };
     }
   } catch (err) {
     console.warn('deleteSetRecord skipped:', err?.message);
   }
-  return { deleted: false };
+  return { deleted: false, deletedCount: 0 };
 }
 
 const memoryLikesStore = new Map();
@@ -1053,6 +1197,16 @@ export async function listLikedSongs(ownerId) {
     if (cfg.provider === 'kv') {
       const raw = await kvCmd(cfg, ['GET', `nova:likes:${keyOwner}`]);
       return { persisted: true, likes: raw ? JSON.parse(raw) : [] };
+    }
+    if (cfg.provider === 'supabase') {
+      const rows = await supabaseReq(
+        cfg,
+        `nova_likes?owner_id=eq.${encodeURIComponent(keyOwner)}&order=created_at.desc&limit=300`
+      ) || [];
+      return {
+        persisted: true,
+        likes: rows.map((r) => ({ ...(typeof r.track_json === 'string' ? JSON.parse(r.track_json) : r.track_json), likedAt: r.created_at })),
+      };
     }
   } catch (err) {
     console.warn('listLikedSongs skipped:', err?.message);
@@ -1108,6 +1262,15 @@ export async function toggleLikedSong(ownerId, track, forceLike = undefined) {
       await kvCmd(cfg, ['SET', `nova:likes:${keyOwner}`, JSON.stringify(next)]);
       return { persisted: true, liked: true, likes: next };
     }
+    if (cfg.provider === 'supabase') {
+      await supabaseReq(cfg, 'nova_likes?on_conflict=owner_id,song_id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{ owner_id: keyOwner, song_id: songId, track_json: item }]),
+      });
+      const updated = await listLikedSongs(keyOwner);
+      return { persisted: true, liked: true, likes: updated.likes };
+    }
   } catch (err) {
     console.warn('toggleLikedSong skipped:', err?.message);
   }
@@ -1145,6 +1308,15 @@ export async function removeLikedSong(ownerId, songId) {
       await kvCmd(cfg, ['SET', `nova:likes:${keyOwner}`, JSON.stringify(next)]);
       return { persisted: true, liked: false, likes: next };
     }
+    if (cfg.provider === 'supabase') {
+      await supabaseReq(
+        cfg,
+        `nova_likes?owner_id=eq.${encodeURIComponent(keyOwner)}&song_id=eq.${encodeURIComponent(sId)}`,
+        { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
+      );
+      const updated = await listLikedSongs(keyOwner);
+      return { persisted: true, liked: false, likes: updated.likes };
+    }
   } catch (err) {
     console.warn('removeLikedSong skipped:', err?.message);
   }
@@ -1154,10 +1326,70 @@ export async function removeLikedSong(ownerId, songId) {
 }
 
 export async function syncLikedSongs(ownerId, tracks) {
-  for (const t of tracks.slice(0, 100)) {
-    if (t?.song_id) {
-      await toggleLikedSong(ownerId, t, true);
-    }
+  const keyOwner = String(ownerId || 'anon:default');
+  const now = new Date().toISOString();
+  const deduped = new Map();
+  for (const raw of (Array.isArray(tracks) ? tracks : []).slice(0, 100)) {
+    const sId = String(raw?.song_id || raw?.id || '').trim();
+    if (!sId) continue;
+    deduped.set(sId, { ...raw, song_id: sId, likedAt: raw.likedAt || now });
   }
-  return await listLikedSongs(ownerId);
+  const items = [...deduped.values()];
+  if (!items.length) return await listLikedSongs(keyOwner);
+
+  const cfg = detectConfig();
+  if (cfg.provider === 'none') {
+    const existing = memoryLikesStore.get(keyOwner) || [];
+    const merged = [...items, ...existing.filter((t) => !deduped.has(String(t.song_id)))].slice(0, 300);
+    memoryLikesStore.set(keyOwner, merged);
+    return { persisted: false, likes: merged };
+  }
+
+  try {
+    if (cfg.provider === 'postgres') {
+      const pool = getPool(cfg.pgUrl);
+      await ensurePgSchema(pool);
+      const owners = items.map(() => keyOwner);
+      const songIds = items.map((t) => t.song_id);
+      const payloads = items.map((t) => JSON.stringify(t));
+      await pool.query(
+        `INSERT INTO nova_likes (owner_id, song_id, track_json, created_at)
+         SELECT o, s, p::jsonb, NOW()
+         FROM UNNEST($1::text[], $2::text[], $3::text[]) AS u(o, s, p)
+         ON CONFLICT (owner_id, song_id) DO UPDATE SET track_json = EXCLUDED.track_json`,
+        [owners, songIds, payloads]
+      );
+      return await listLikedSongs(keyOwner);
+    }
+    if (cfg.provider === 'turso') {
+      await ensureTursoSchema(cfg);
+      const stmts = items.map((t) => ({
+        sql: `INSERT INTO nova_likes (owner_id, song_id, track_json) VALUES (?, ?, ?)
+              ON CONFLICT(owner_id, song_id) DO UPDATE SET track_json = excluded.track_json`,
+        args: [keyOwner, t.song_id, JSON.stringify(t)],
+      }));
+      await tursoPipeline(cfg, stmts);
+      return await listLikedSongs(keyOwner);
+    }
+    if (cfg.provider === 'kv') {
+      const current = await listLikedSongs(keyOwner);
+      const merged = [...items, ...current.likes.filter((t) => !deduped.has(String(t.song_id)))].slice(0, 300);
+      await kvCmd(cfg, ['SET', `nova:likes:${keyOwner}`, JSON.stringify(merged)]);
+      return { persisted: true, likes: merged };
+    }
+    if (cfg.provider === 'supabase') {
+      await supabaseReq(cfg, 'nova_likes?on_conflict=owner_id,song_id', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(items.map((t) => ({ owner_id: keyOwner, song_id: t.song_id, track_json: t }))),
+      });
+      return await listLikedSongs(keyOwner);
+    }
+  } catch (err) {
+    console.warn('syncLikedSongs skipped:', err?.message);
+  }
+  const existing = memoryLikesStore.get(keyOwner) || [];
+  const merged = [...items, ...existing.filter((t) => !deduped.has(String(t.song_id)))].slice(0, 300);
+  memoryLikesStore.set(keyOwner, merged);
+  return { persisted: false, likes: merged };
 }

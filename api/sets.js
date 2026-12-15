@@ -39,6 +39,10 @@ export default async function handler(req, res) {
         const track = body?.track || body;
         const songId = String(track?.song_id || track?.id || (Array.isArray(track?.youtube_ids) && track.youtube_ids[0]) || '').trim();
         if (!songId) return sendJson(res, 400, { ok: false, error: 'song_id is required' });
+        const rawEntry = track.entry_sec ?? track.entrySec;
+        const rawExit = track.exit_sec ?? track.exitSec;
+        const entryNum = rawEntry !== null && rawEntry !== undefined && rawEntry !== '' && Number.isFinite(Number(rawEntry)) ? Number(rawEntry) : 35;
+        const exitNum = rawExit !== null && rawExit !== undefined && rawExit !== '' && Number.isFinite(Number(rawExit)) ? Number(rawExit) : 77;
         const normalized = {
           song_id: songId,
           title: String(track.title || 'Unknown Track').slice(0, 140),
@@ -47,8 +51,8 @@ export default async function handler(req, res) {
             ? track.youtube_ids
             : (track.videoId ? [track.videoId] : []),
           duration_sec: Number(track.duration_sec || track.durationSec) || 210,
-          entry_sec: Number.isFinite(Number(track.entry_sec ?? track.entrySec)) ? Number(track.entry_sec ?? track.entrySec) : 35,
-          exit_sec: Number.isFinite(Number(track.exit_sec ?? track.exitSec)) ? Number(track.exit_sec ?? track.exitSec) : 77,
+          entry_sec: entryNum,
+          exit_sec: exitNum,
           play_full: Boolean(track.play_full ?? track.playFull),
           language: String(track.language || 'hindi'),
           subtype: String(track.subtype || 'liked'),

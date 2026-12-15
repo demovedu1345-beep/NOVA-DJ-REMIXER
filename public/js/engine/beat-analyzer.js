@@ -25,12 +25,7 @@
     }
   } catch (_) {}
 
-  // Web Audio EQ Nodes
-  let audioCtx = null;
-  let bassFilter = null;
-  let midFilter = null;
-  let trebleFilter = null;
-  let analyserNode = null;
+  // Live Web Audio Analyser reference (provided by active ProMixerEngine when DSP is running)
   let freqDataArray = null;
 
   // Real-time Beat Tracking State
@@ -74,71 +69,17 @@
     isSpike: false
   };
 
-  function getAudioContext() {
-    if (audioCtx && audioCtx.state !== 'closed') return audioCtx;
-    const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtxClass) return null;
-    audioCtx = new AudioCtxClass();
-    return audioCtx;
-  }
-
   function setupEqualizerNodes() {
-    const ctx = getAudioContext();
-    if (!ctx || bassFilter) return;
-
-    try {
-      // 1. Low-Shelf Filter (Bass Boost: 100 Hz)
-      bassFilter = ctx.createBiquadFilter();
-      bassFilter.type = 'lowshelf';
-      bassFilter.frequency.value = 100;
-      bassFilter.gain.value = settings.bass;
-
-      // 2. Peaking Filter (Mid Vocals/Presence: 1000 Hz)
-      midFilter = ctx.createBiquadFilter();
-      midFilter.type = 'peaking';
-      midFilter.frequency.value = 1000;
-      midFilter.Q.value = 1.0;
-      midFilter.gain.value = settings.mid;
-
-      // 3. High-Shelf Filter (Treble Air/Cymbals: 8000 Hz)
-      trebleFilter = ctx.createBiquadFilter();
-      trebleFilter.type = 'highshelf';
-      trebleFilter.frequency.value = 8000;
-      trebleFilter.gain.value = settings.treble;
-
-      // 4. Analyser Node for Real-Time FFT
-      analyserNode = ctx.createAnalyser();
-      analyserNode.fftSize = 512;
-      analyserNode.smoothingTimeConstant = 0.8;
-      freqDataArray = new Uint8Array(analyserNode.frequencyBinCount);
-
-      // Connect EQ chain: bass -> mid -> treble -> analyser -> destination
-      bassFilter.connect(midFilter);
-      midFilter.connect(trebleFilter);
-      trebleFilter.connect(analyserNode);
-      analyserNode.connect(ctx.destination);
-
-      // Store in window for global DSP access
-      window.__audify_eq_input = bassFilter;
-      window.__audify_eq_analyser = analyserNode;
-      console.log('[Audify EQ] 3-Band Parametric Equalizer chain successfully initialized.');
-    } catch (e) {
-      console.warn('[Audify EQ] Equalizer setup error:', e);
-    }
+    // Intentionally do not instantiate a disconnected silent AudioContext here:
+    // an unconnected AnalyserNode zeros out spectrum16Bars on YouTube/HTML5 playback.
   }
 
   function applyEqualizerSettings() {
-    if (!bassFilter || !audioCtx) return;
-    const now = audioCtx.currentTime;
-    try {
-      bassFilter.gain.setTargetAtTime(settings.bass, now, 0.05);
-      midFilter.gain.setTargetAtTime(settings.mid, now, 0.05);
-      trebleFilter.gain.setTargetAtTime(settings.treble, now, 0.05);
-    } catch (_) {}
-
     // Save settings
     try {
-      localStorage.setItem('audify_eq_settings', JSON.stringify(settings));
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('audify_eq_settings', JSON.stringify(settings));
+      }
     } catch (_) {}
 
     // Broadcast EQ update event
@@ -405,13 +346,26 @@
     'odia': 120
   };
 
+  const TRACK_BPM_REGEXES = Object.entries(TRACK_BPM_MAP).map(([key, bpm]) => {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return [key, bpm, new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`)];
+  });
+
+  const GENRE_BPM_REGEXES = Object.entries(GENRE_DEFAULT_BPM).map(([g, bpm]) => {
+    const escaped = g.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return [g, bpm, new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`)];
+  });
+
   function resolveTrackBpm(cue) {
     if (!cue) return 124;
 
-    // 1. Exact song title match against curated tempo database (HIGHEST PRIORITY)
+    // 1. Exact or word-boundary song title match against curated tempo database (HIGHEST PRIORITY)
     const title = (cue.title || '').toLowerCase().trim();
-    for (const [key, bpm] of Object.entries(TRACK_BPM_MAP)) {
-      if (title.includes(key)) return bpm;
+    if (title && Object.prototype.hasOwnProperty.call(TRACK_BPM_MAP, title)) {
+      return TRACK_BPM_MAP[title];
+    }
+    for (let i = 0; i < TRACK_BPM_REGEXES.length; i++) {
+      if (TRACK_BPM_REGEXES[i][2].test(title)) return TRACK_BPM_REGEXES[i][1];
     }
 
     // 2. Direct track metadata (if explicit custom bpm)
@@ -420,8 +374,8 @@
 
     // 3. Subtype, Category, or Genre match
     const subtype = (cue.subtype || cue.kind || cue.category || cue.genre || '').toLowerCase();
-    for (const [g, bpm] of Object.entries(GENRE_DEFAULT_BPM)) {
-      if (subtype.includes(g)) return bpm;
+    for (let i = 0; i < GENRE_BPM_REGEXES.length; i++) {
+      if (GENRE_BPM_REGEXES[i][2].test(subtype)) return GENRE_BPM_REGEXES[i][1];
     }
 
     // 4. Language match fallback
@@ -450,7 +404,14 @@
     const trackId = cue?.song_id || cue?.id || cue?.title || cue?.videoId;
     if (trackId && trackId !== lastTrackId) {
       lastTrackId = trackId;
-      delete settings.downbeatOffsetSec;
+      if (settings.downbeatOffsetSec !== undefined) {
+        delete settings.downbeatOffsetSec;
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('audify_eq_settings', JSON.stringify(settings));
+          }
+        } catch (_) {}
+      }
       pllInitialized = false;
       lastRawTime = -1;
     }
@@ -464,10 +425,11 @@
       hasPlayer = true;
       try {
         rawSec = player.getCurrentTime() || 0;
-        const playerState = (typeof player.getPlayerState === 'function') ? player.getPlayerState() : -1;
+        const hasStateFn = typeof player.getPlayerState === 'function';
+        const playerState = hasStateFn ? player.getPlayerState() : 1;
         const isEnginePaused = Boolean(engine?.paused);
-        // YouTube states: 1 = PLAYING, 3 = BUFFERING, -1 = UNSTARTED/ACTIVE
-        isPlaying = !isEnginePaused && (playerState === 1 || playerState === -1 || playerState === 3);
+        // Only advance PLL when YouTube is actively playing (state 1); ignore -1 (unstarted) & 3 (buffering)
+        isPlaying = !isEnginePaused && (hasStateFn ? playerState === 1 : liveDeck?.status === 'live');
       } catch (_) {
         isPlaying = false;
       }
@@ -574,20 +536,28 @@
       rawHiHat = Math.abs(Math.sin(beatPhase * Math.PI * 4.0)) * 0.25;
 
       // ---------------------------------------------------------------------
-      // 4. Web Audio Real-Time FFT Spectral Flux
+      // 4. Web Audio Real-Time FFT Spectral Flux (only when DSP analyser is actively running)
       // ---------------------------------------------------------------------
       let currentBassEnergy = 0;
-      if (analyserNode && freqDataArray) {
-        analyserNode.getByteFrequencyData(freqDataArray);
+      const activeAnalyser = (liveDeck?.engine === 'dsp' && engine?.proMixer?.ctx?.state === 'running')
+        ? engine.proMixer.analyser
+        : null;
+      if (activeAnalyser) {
+        if (!freqDataArray || freqDataArray.length !== activeAnalyser.frequencyBinCount) {
+          freqDataArray = new Uint8Array(activeAnalyser.frequencyBinCount);
+        }
+        activeAnalyser.getByteFrequencyData(freqDataArray);
         // Average sub-bass bins (20 Hz - 120 Hz)
         let subSum = 0;
-        for (let i = 1; i <= 6; i++) subSum += freqDataArray[i];
-        currentBassEnergy = subSum / (6 * 255.0);
+        const subBins = Math.min(6, freqDataArray.length - 1);
+        for (let i = 1; i <= subBins; i++) subSum += freqDataArray[i];
+        currentBassEnergy = subBins > 0 ? subSum / (subBins * 255.0) : 0;
 
         // Compute 16 spectrum visualizer bars
-        const step = Math.floor(freqDataArray.length / 24);
+        const step = Math.max(1, Math.floor(freqDataArray.length / 24));
         for (let b = 0; b < 16; b++) {
-          const raw = freqDataArray[b * step] / 255.0;
+          const idx = Math.min(freqDataArray.length - 1, b * step);
+          const raw = freqDataArray[idx] / 255.0;
           spectrum16Bars[b] += (raw - spectrum16Bars[b]) * Math.min(1.0, safeDt * 12.0);
         }
       } else {
@@ -781,15 +751,6 @@
     },
     initAudio: setupEqualizerNodes
   };
-
-  // Auto-prime on user interaction
-  if (typeof window.addEventListener === 'function') {
-    ['click', 'touchstart', 'keydown'].forEach(evt => {
-      window.addEventListener(evt, () => {
-        setupEqualizerNodes();
-      }, { once: true, passive: true });
-    });
-  }
 
   console.log('[Audify Beat Analyzer] Real-time beat sync & PLL analyzer engine loaded successfully.');
 })();

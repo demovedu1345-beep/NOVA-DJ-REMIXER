@@ -32,7 +32,11 @@
     chooserOpen: false,
     addingAccount: false,
     lastSig: '',
+    lastModalSig: '',
   };
+
+  let virtualListCleanup = null;
+  let gsiScriptPromise = null;
 
   function getGuestSessionId() {
     try {
@@ -128,11 +132,18 @@
       const deck = window.__nauxEngine?.liveDeck?.();
       if (deck?.cue) return deck.cue;
     } catch {}
+    try {
+      if (window.__audifyPlayback?.currentTrack) return window.__audifyPlayback.currentTrack;
+    } catch {}
     return state.currentSong;
   }
 
   function isSplashScreen() {
     try {
+      if (isPlayerActive()) return false;
+      if (document.querySelector('.deck[data-slot="live"], main[data-paused], main button')) return false;
+      const mainEl = document.querySelector('main');
+      if (mainEl && /building your set/i.test(mainEl.textContent || '')) return false;
       return Boolean(document.querySelector('.splash-line'));
     } catch {
       return false;
@@ -190,7 +201,7 @@
       const likesRes = await fetch(`/api/likes?sessionId=${encodeURIComponent(sid)}`, { cache: 'no-store' });
       if (likesRes.ok) {
         const d = await likesRes.json();
-        if (Array.isArray(d.likes) && d.likes.length > 0) {
+        if (Array.isArray(d.likes)) {
           state.likes = d.likes;
           writeLocalLikes(state.user, d.likes);
           return;
@@ -294,6 +305,10 @@
       youtube_ids: Array.isArray(target.youtube_ids) && target.youtube_ids.length
         ? target.youtube_ids
         : (target.videoId ? [target.videoId] : []),
+      audioUrl: target.audioUrl || target.streamUrl || undefined,
+      artworkUrl: target.artworkUrl || target.artwork || undefined,
+      provider: target.provider || undefined,
+      capabilities: target.capabilities || undefined,
       duration_sec: Number(target.duration_sec || target.durationSec) || 210,
       entry_sec: Number.isFinite(Number(target.entry_sec ?? target.entrySec)) ? Number(target.entry_sec ?? target.entrySec) : 35,
       exit_sec: Number.isFinite(Number(target.exit_sec ?? target.exitSec)) ? Number(target.exit_sec ?? target.exitSec) : 77,
@@ -347,15 +362,20 @@
 
   function toEngineCue(t) {
     const yt = Array.isArray(t.youtube_ids) && t.youtube_ids.length ? t.youtube_ids : (t.videoId ? [t.videoId] : []);
+    const audioUrl = t.audioUrl || t.streamUrl || null;
     return {
       song_id: songKeyOf(t),
       title: t.title || 'Unknown Track',
       artist: t.artist || 'Unknown Artist',
       youtube_ids: yt,
-      duration_sec: Number(t.duration_sec) || 210,
-      entry_sec: Number.isFinite(Number(t.entry_sec)) ? Number(t.entry_sec) : 35,
-      exit_sec: Number.isFinite(Number(t.exit_sec)) ? Number(t.exit_sec) : 77,
-      play_full: Boolean(t.play_full),
+      ...(audioUrl ? { audioUrl } : {}),
+      ...(t.artworkUrl || t.artwork ? { artworkUrl: t.artworkUrl || t.artwork } : {}),
+      ...(t.provider ? { provider: t.provider } : {}),
+      ...(t.capabilities ? { capabilities: t.capabilities } : {}),
+      duration_sec: Number(t.duration_sec || t.durationSec) || 210,
+      entry_sec: Number.isFinite(Number(t.entry_sec ?? t.entrySec)) ? Number(t.entry_sec ?? t.entrySec) : 35,
+      exit_sec: Number.isFinite(Number(t.exit_sec ?? t.exitSec)) ? Number(t.exit_sec ?? t.exitSec) : 77,
+      play_full: Boolean(t.play_full ?? t.playFull),
       language: t.language || 'hindi',
       subtype: t.subtype || 'liked',
       energy: Number(t.energy) || 8,
@@ -377,19 +397,75 @@
       const idx = ordered.findIndex((t) => songKeyOf(t) === String(startSongId));
       if (idx > 0) ordered = [...ordered.slice(idx), ...ordered.slice(0, idx)];
     }
+
+    const firstAudioUrl = ordered[0]?.audioUrl || ordered[0]?.streamUrl;
+    const audioTracks = ordered.filter((t) => typeof (t.audioUrl || t.streamUrl) === 'string' && (t.audioUrl || t.streamUrl).length > 0);
     const cues = ordered.map(toEngineCue).filter((c) => c.youtube_ids.length > 0);
-    if (!cues.length) return;
+
+    const eng = window.__nauxEngine;
+    if ((firstAudioUrl || !cues.length) && audioTracks.length) {
+      const pc = window.__audifyPlayback;
+      if (!pc || typeof pc.loadQueue !== 'function') {
+        showToast('Audio playback engine unavailable right now');
+        return;
+      }
+      try {
+        if (eng && eng.started && !eng.finished && !eng.paused && typeof eng.pause === 'function') {
+          eng.pause();
+        }
+      } catch {}
+      const audioQueue = audioTracks.map((t) => ({
+        ...toEngineCue(t),
+        audioUrl: t.audioUrl || t.streamUrl,
+        entry_sec: 0,
+        exit_sec: Math.max(30, Number(t.duration_sec || t.durationSec) || 210),
+        play_full: true,
+      }));
+      closeModal();
+      Promise.resolve(pc.loadQueue(audioQueue, 0, true))
+        .then((ok) => {
+          if (ok === false) showToast('Unable to start liked audio stream');
+          else showToast(`Playing Liked Songs (${audioQueue.length} audio tracks)`);
+        })
+        .catch(() => showToast('Unable to start liked audio stream'));
+      return;
+    }
+
+    if (!cues.length) {
+      showToast('No playable tracks found in your Liked Songs');
+      return;
+    }
+
+    try {
+      if (window.__audifyPlayback && typeof window.__audifyPlayback.pause === 'function') {
+        window.__audifyPlayback.pause();
+      }
+    } catch {}
+
+    try {
+      window.__registerAudifyCues?.(cues);
+    } catch {}
 
     closeModal();
-    const eng = window.__nauxEngine;
     if (eng && eng.started && !eng.finished) {
       eng.requeue(cues);
       eng.skip();
+      window.__setDeckView?.('playing');
       showToast(`Playing Liked Songs (${cues.length} tracks)`);
       return;
     }
+    if (eng) {
+      eng.started = false;
+      eng.finished = false;
+      eng.endingSet = false;
+    }
     if (typeof window.__startSetWithCues === 'function') {
       window.__startSetWithCues(cues);
+      window.__setDeckView?.('playing');
+      showToast(`Playing Liked Songs (${cues.length} tracks)`);
+    } else if (eng && typeof eng.start === 'function') {
+      eng.start(cues);
+      window.__setDeckView?.('playing');
       showToast(`Playing Liked Songs (${cues.length} tracks)`);
     } else {
       showToast('Pick a quick set first, then tap Play Liked');
@@ -429,12 +505,111 @@
 
   function closeModal() {
     state.modalOpen = false;
+    state.lastModalSig = '';
+    if (typeof virtualListCleanup === 'function') {
+      try { virtualListCleanup(); } catch {}
+      virtualListCleanup = null;
+    }
     const modal = document.getElementById('audify-liked-modal');
     if (modal) modal.remove();
   }
 
   function esc(str) {
     return String(str || '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+
+  function decodeJwtPayload(token) {
+    try {
+      const parts = String(token || '').split('.');
+      if (parts.length < 2) return null;
+      const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+      return JSON.parse(atob(padded));
+    } catch {
+      return null;
+    }
+  }
+
+  async function handleGsiCredential(response) {
+    const credential = response?.credential;
+    if (!credential) return;
+    try {
+      const res = await fetch('/api/me', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'google_gsi', credential }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        if (d?.user) {
+          state.user = d.user;
+          state.accounts = Array.isArray(d.accounts) && d.accounts.length
+            ? d.accounts
+            : [d.user, ...state.accounts.filter((a) => a.id !== d.user.id)];
+          saveCachedAccounts(state.accounts);
+          state.selectedAccountId = d.user.id;
+          await syncGuestLikesToAccount();
+          await loadLikesForActiveUser();
+          closeGoogleChooser();
+          refreshUI();
+          showToast(`Signed in with Google as ${d.user.name || d.user.email}`);
+          return;
+        }
+      }
+    } catch {}
+    const claims = decodeJwtPayload(credential);
+    if (claims?.email) {
+      await selectAndLoginGoogleAccount({
+        id: claims.sub ? `google_${claims.sub}` : `google_${claims.email}`,
+        email: claims.email,
+        name: claims.name || claims.email.split('@')[0],
+        picture: claims.picture || null,
+        provider: 'google',
+      });
+    } else {
+      window.location.href = '/api/auth/google';
+    }
+  }
+
+  function loadGsiScript() {
+    if (window.google?.accounts?.id) return Promise.resolve(true);
+    if (gsiScriptPromise) return gsiScriptPromise;
+    gsiScriptPromise = new Promise((resolve) => {
+      const existing = document.querySelector('script[src*="accounts.google.com/gsi/client"]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(Boolean(window.google?.accounts?.id)), { once: true });
+        existing.addEventListener('error', () => resolve(false), { once: true });
+        return;
+      }
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.async = true;
+      s.defer = true;
+      s.onload = () => resolve(Boolean(window.google?.accounts?.id));
+      s.onerror = () => resolve(false);
+      document.head.appendChild(s);
+    });
+    return gsiScriptPromise;
+  }
+
+  async function mountGsiButton(container) {
+    if (!container || !state.oauthConfigured || !state.googleClientId) return;
+    const loaded = await loadGsiScript();
+    if (!loaded || !container.isConnected || !state.chooserOpen) return;
+    try {
+      window.google.accounts.id.initialize({
+        client_id: state.googleClientId,
+        callback: handleGsiCredential,
+      });
+      container.innerHTML = '';
+      window.google.accounts.id.renderButton(container, {
+        theme: 'filled_black',
+        size: 'large',
+        shape: 'pill',
+        text: 'continue_with',
+        width: 280,
+      });
+    } catch {}
   }
 
   function ensurePortal() {
@@ -489,23 +664,32 @@
       `;
     }).join('');
 
-    const addAccountHtml = state.addingAccount
+    const addAccountHtml = state.oauthConfigured
       ? `
-        <div class="audify-google-add-form">
-          <input type="email" id="audify-google-email-input" class="audify-google-input" placeholder="Google email (e.g. user@gmail.com)" />
-          <input type="text" id="audify-google-name-input" class="audify-google-input" placeholder="Display name (e.g. Vedant Sharma)" />
-          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px;">
-            <button type="button" class="audify-google-btn-cancel" data-action="cancel-add">Cancel</button>
-            <button type="button" class="audify-google-btn-continue" data-action="confirm-add">Next</button>
-          </div>
+        <div class="audify-google-oauth-wrap" style="display:flex;flex-direction:column;align-items:center;gap:8px;margin:10px 0;">
+          ${state.googleClientId ? '<div id="audify-gsi-button-wrap" style="display:flex;justify-content:center;min-height:42px;"></div>' : ''}
+          <a href="/api/auth/google" data-oauth-direct="true" class="audify-google-btn-continue" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;">
+            Continue with Google OAuth
+          </a>
         </div>
       `
-      : `
-        <div class="audify-google-add-row" data-action="start-add">
-          ${PERSON_PLUS_SVG}
-          <span>Use another account</span>
-        </div>
-      `;
+      : (state.addingAccount
+        ? `
+          <div class="audify-google-add-form">
+            <input type="email" id="audify-google-email-input" class="audify-google-input" placeholder="Google email (e.g. user@gmail.com)" />
+            <input type="text" id="audify-google-name-input" class="audify-google-input" placeholder="Display name (e.g. Vedant Sharma)" />
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px;">
+              <button type="button" class="audify-google-btn-cancel" data-action="cancel-add">Cancel</button>
+              <button type="button" class="audify-google-btn-continue" data-action="confirm-add">Next</button>
+            </div>
+          </div>
+        `
+        : `
+          <div class="audify-google-add-row" data-action="start-add">
+            ${PERSON_PLUS_SVG}
+            <span>Use another account</span>
+          </div>
+        `);
 
     modal.innerHTML = `
       <div class="audify-google-dialog" role="dialog" aria-modal="true" aria-label="Google Account Chooser">
@@ -528,7 +712,7 @@
         <div class="audify-google-actions">
           <button type="button" class="audify-google-btn-cancel" data-action="cancel-chooser">Cancel</button>
           <button type="button" class="audify-google-btn-continue" data-action="continue-chooser">
-            Continue as ${(selectedAcc?.name || 'Google User').split(' ')[0]}
+            Continue as ${esc((selectedAcc?.name || 'Google User').split(' ')[0])}
           </button>
         </div>
       </div>
@@ -576,11 +760,14 @@
           return;
         }
 
+        const currentAccounts = state.accounts.length ? state.accounts : getCachedAccounts();
+        const currentSelected = currentAccounts.find((a) => a.id === state.selectedAccountId) || currentAccounts[0];
+
         const accRow = e.target.closest('.audify-google-account-item');
         if (accRow) {
           const accId = accRow.dataset.accountId;
           state.selectedAccountId = accId;
-          const target = accountsList.find(a => a.id === accId);
+          const target = currentAccounts.find(a => a.id === accId);
           if (target) {
             selectAndLoginGoogleAccount(target);
           } else {
@@ -597,8 +784,12 @@
 
         const contBtn = e.target.closest('[data-action="continue-chooser"]');
         if (contBtn) {
-          if (selectedAcc) {
-            selectAndLoginGoogleAccount(selectedAcc);
+          if (state.oauthConfigured) {
+            window.location.href = '/api/auth/google';
+            return;
+          }
+          if (currentSelected) {
+            selectAndLoginGoogleAccount(currentSelected);
           }
           return;
         }
@@ -606,15 +797,25 @@
 
       document.body.appendChild(modal);
     }
+
+    if (state.oauthConfigured && state.googleClientId) {
+      const gsiWrap = modal.querySelector('#audify-gsi-button-wrap');
+      mountGsiButton(gsiWrap);
+    }
   }
 
   function renderModal() {
     const existing = document.getElementById('audify-liked-modal');
+    if (typeof virtualListCleanup === 'function') {
+      try { virtualListCleanup(); } catch {}
+      virtualListCleanup = null;
+    }
     if (!state.modalOpen) {
       if (existing) existing.remove();
       return;
     }
 
+    const prevScrollTop = existing?.querySelector('.audify-liked-list')?.scrollTop || 0;
     const modal = existing || document.createElement('div');
     modal.id = 'audify-liked-modal';
     modal.className = 'audify-liked-backdrop';
@@ -660,7 +861,7 @@
          </div>`
       : (useVirtual ? '' : state.likes.map((t) => {
           const yt = Array.isArray(t.youtube_ids) && t.youtube_ids[0] ? t.youtube_ids[0] : '';
-          const thumb = yt ? `https://i.ytimg.com/vi/${esc(yt)}/hqdefault.jpg` : '';
+          const thumb = yt ? `https://i.ytimg.com/vi/${esc(yt)}/hqdefault.jpg` : (t.artworkUrl ? esc(t.artworkUrl) : '');
           const sid = songKeyOf(t);
           return `<div class="audify-liked-item">
             ${thumb ? `<img src="${thumb}" alt="" class="audify-liked-thumb" loading="lazy" decoding="async" />` : `<div class="audify-liked-thumb"></div>`}
@@ -691,31 +892,6 @@
         <div class="audify-liked-list naux-scroll">${listHtml}</div>
       </div>`;
 
-    if (useVirtual) {
-      const listEl = modal.querySelector('.audify-liked-list');
-      window.__audifyVirtualList.mount(listEl, state.likes, {
-        rowHeight: 68,
-        overscan: 8,
-        renderRow: (t) => {
-          const row = document.createElement('div');
-          row.className = 'audify-liked-item';
-          const yt = Array.isArray(t.youtube_ids) && t.youtube_ids[0] ? t.youtube_ids[0] : '';
-          const thumb = yt ? `https://i.ytimg.com/vi/${esc(yt)}/hqdefault.jpg` : '';
-          const sid = songKeyOf(t);
-          row.innerHTML = `
-            ${thumb ? `<img src="${thumb}" alt="" class="audify-liked-thumb" loading="lazy" decoding="async" />` : `<div class="audify-liked-thumb"></div>`}
-            <div class="audify-liked-item-info">
-              <div class="audify-liked-item-title">${esc(t.title)}</div>
-              <div class="audify-liked-item-artist">${esc(t.artist)}</div>
-            </div>
-            <button type="button" class="audify-liked-btn-play-one" data-play-id="${esc(sid)}" title="Play this song">▶</button>
-            <button type="button" class="audify-liked-btn-remove" data-remove-id="${esc(sid)}" title="Remove">✕</button>
-          `;
-          return row;
-        },
-      });
-    }
-
     if (!existing) {
       modal.addEventListener('click', (e) => {
         if (e.target === modal) { closeModal(); return; }
@@ -731,8 +907,41 @@
         else if (btn.dataset.playId) playLikedList(btn.dataset.playId);
         else if (btn.dataset.removeId) removeLikedById(btn.dataset.removeId);
       });
+    }
+
+    if (!modal.isConnected && document.body) {
       document.body.appendChild(modal);
     }
+
+    const listEl = modal.querySelector('.audify-liked-list');
+    if (useVirtual && listEl) {
+      virtualListCleanup = window.__audifyVirtualList.mount(listEl, state.likes, {
+        rowHeight: 68,
+        overscan: 8,
+        renderRow: (t) => {
+          const row = document.createElement('div');
+          row.className = 'audify-liked-item';
+          const yt = Array.isArray(t.youtube_ids) && t.youtube_ids[0] ? t.youtube_ids[0] : '';
+          const thumb = yt ? `https://i.ytimg.com/vi/${esc(yt)}/hqdefault.jpg` : (t.artworkUrl ? esc(t.artworkUrl) : '');
+          const sid = songKeyOf(t);
+          row.innerHTML = `
+            ${thumb ? `<img src="${thumb}" alt="" class="audify-liked-thumb" loading="lazy" decoding="async" />` : `<div class="audify-liked-thumb"></div>`}
+            <div class="audify-liked-item-info">
+              <div class="audify-liked-item-title">${esc(t.title)}</div>
+              <div class="audify-liked-item-artist">${esc(t.artist)}</div>
+            </div>
+            <button type="button" class="audify-liked-btn-play-one" data-play-id="${esc(sid)}" title="Play this song">▶</button>
+            <button type="button" class="audify-liked-btn-remove" data-remove-id="${esc(sid)}" title="Remove">✕</button>
+          `;
+          return row;
+        },
+      });
+    }
+    if (listEl && prevScrollTop > 0) {
+      listEl.scrollTop = prevScrollTop;
+    }
+
+    state.lastModalSig = `${state.user?.id || ''}|${state.likes.length}|${state.likes.map(songKeyOf).join(',')}`;
   }
 
   function refreshUI() {
@@ -764,17 +973,47 @@
         hBtn.textContent = countLabel;
       }
     }
+
+    if (state.modalOpen) {
+      const modalSig = `${state.user?.id || ''}|${state.likes.length}|${state.likes.map(songKeyOf).join(',')}`;
+      if (modalSig !== state.lastModalSig) {
+        renderModal();
+      }
+    }
   }
 
   // Close Liked Songs or Google Account Chooser cleanly on Escape key (PC usability)
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (state.chooserOpen) { closeGoogleChooser(); return; }
-    if (state.modalOpen) closeModal();
+    if (state.chooserOpen) {
+      const chooserEl = document.getElementById('audify-google-chooser-modal');
+      const myZ = chooserEl ? (parseInt(getComputedStyle(chooserEl).zIndex, 10) || 100000) : 100000;
+      const eqEl = document.querySelector('#audify-eq-overlay.open');
+      const eqZ = eqEl ? (parseInt(getComputedStyle(eqEl).zIndex, 10) || 0) : -1;
+      if (eqZ > myZ) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeGoogleChooser();
+      return;
+    }
+    if (state.modalOpen) {
+      const modalEl = document.getElementById('audify-liked-modal');
+      const myZ = modalEl ? (parseInt(getComputedStyle(modalEl).zIndex, 10) || 99990) : 99990;
+      const occluding = [
+        document.querySelector('#audify-eq-overlay.open'),
+        document.querySelector('#audify-artist-explorer:not(.hidden)'),
+        document.querySelector('#audify-bg-dj-panel.open'),
+      ].filter(Boolean).some((el) => (parseInt(getComputedStyle(el).zIndex, 10) || 0) >= myZ);
+      if (occluding) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeModal();
+    }
   });
 
   // Intercept top header SIGN IN button & disclaimer links
   document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-oauth-direct="true"]')) return;
     const signinBtn = e.target.closest('a[href*="/api/auth/google"], button[data-action="signin"], .nav-signin, [data-auth="signin"]');
     if (signinBtn) {
       e.preventDefault();

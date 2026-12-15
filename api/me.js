@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { handlePreflight, readJsonBody, sendJson } from './_lib/http.js';
 import {
   clearSessionCookie,
+  clearStateCookie,
   getOrigin,
   getSavedAccounts,
   getSessionUser,
@@ -61,7 +62,11 @@ export default async function handler(req, res) {
     const code = url.searchParams.get('code');
     const state = url.searchParams.get('state');
     const savedState = readStateCookie(req);
-    if (!code || !state || !savedState || state !== savedState) {
+    clearStateCookie(res, req);
+    const stateBuf = Buffer.from(String(state || ''), 'utf8');
+    const savedBuf = Buffer.from(String(savedState || ''), 'utf8');
+    const stateMatch = Boolean(state && savedState && stateBuf.length === savedBuf.length && crypto.timingSafeEqual(stateBuf, savedBuf));
+    if (!code || !stateMatch) {
       return redirect(res, '/?auth=error');
     }
     try {
@@ -85,10 +90,14 @@ export default async function handler(req, res) {
       });
       if (!userRes.ok) return redirect(res, '/?auth=error');
       const profile = await userRes.json();
+      const userId = String(profile.sub || profile.id || '').trim();
+      if (!userId || !profile.email || profile.verified_email === false) {
+        return redirect(res, '/?auth=error');
+      }
 
       setSessionAndAccountCookies(res, req, {
-        id: profile.id || profile.sub,
-        email: profile.email,
+        id: userId,
+        email: String(profile.email).trim().toLowerCase(),
         name: profile.name || profile.given_name || profile.email,
         picture: profile.picture || null,
         provider: 'google',
@@ -113,54 +122,82 @@ export default async function handler(req, res) {
   }
 
   if (req.method === 'POST') {
+    let body;
     try {
-      const body = await readJsonBody(req);
-      if (body?.action === 'google_account_select' && body?.email) {
-        const email = String(body.email).trim().toLowerCase().slice(0, 120);
-        const name = String(body.name || email.split('@')[0] || 'Google User').trim().slice(0, 80);
-        const id = 'google_' + crypto.createHash('sha256').update(email).digest('hex').slice(0, 24);
-        const user = {
-          id,
-          email,
-          name,
-          picture: body.picture ? String(body.picture).slice(0, 300) : null,
-          provider: 'google',
-        };
-        const accounts = setSessionAndAccountCookies(res, req, user);
-        return sendJson(res, 200, { ok: true, user, accounts });
+      body = await readJsonBody(req);
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err?.message || 'Invalid JSON body' });
+    }
+    if (!body || typeof body !== 'object') {
+      return sendJson(res, 400, { ok: false, error: 'JSON object body required' });
+    }
+
+    if (body.action === 'google_account_select') {
+      if (isOAuthConfigured()) {
+        return sendJson(res, 403, { ok: false, error: 'Local account chooser is disabled when Google OAuth is configured' });
       }
-      if (body?.action === 'google_credential' && body?.credential) {
-        const clientId = process.env.GOOGLE_CLIENT_ID;
-        if (!clientId) return sendJson(res, 400, { ok: false, error: 'GOOGLE_CLIENT_ID not configured' });
+      if (!body.email || !String(body.email).includes('@')) {
+        return sendJson(res, 400, { ok: false, error: 'Valid email is required' });
+      }
+      const email = String(body.email).trim().toLowerCase().slice(0, 120);
+      const name = String(body.name || email.split('@')[0] || 'Google User').trim().slice(0, 80);
+      const id = 'google_' + crypto.createHash('sha256').update(email).digest('hex').slice(0, 24);
+      const user = {
+        id,
+        email,
+        name,
+        picture: body.picture ? String(body.picture).slice(0, 300) : null,
+        provider: 'google',
+      };
+      const accounts = setSessionAndAccountCookies(res, req, user);
+      return sendJson(res, 200, { ok: true, user, accounts });
+    }
+    if (body.action === 'google_credential') {
+      if (!body.credential) {
+        return sendJson(res, 400, { ok: false, error: 'credential is required' });
+      }
+      const clientId = process.env.GOOGLE_CLIENT_ID;
+      if (!clientId) return sendJson(res, 400, { ok: false, error: 'GOOGLE_CLIENT_ID not configured' });
+      try {
         const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(String(body.credential))}`);
         if (!verifyRes.ok) return sendJson(res, 401, { ok: false, error: 'Invalid Google credential' });
         const profile = await verifyRes.json();
-        if (profile.aud !== clientId) return sendJson(res, 401, { ok: false, error: 'Token audience mismatch' });
+        const validIss = profile.iss === 'accounts.google.com' || profile.iss === 'https://accounts.google.com';
+        if (profile.aud !== clientId || !validIss || profile.email_verified === false || profile.email_verified === 'false') {
+          return sendJson(res, 401, { ok: false, error: 'Google credential verification failed' });
+        }
+        const userId = String(profile.sub || profile.id || '').trim();
+        if (!userId || !profile.email) {
+          return sendJson(res, 401, { ok: false, error: 'Incomplete Google credential claims' });
+        }
         const user = {
-          id: profile.sub,
-          email: profile.email,
+          id: userId,
+          email: String(profile.email).trim().toLowerCase(),
           name: profile.name || profile.given_name || profile.email,
           picture: profile.picture || null,
           provider: 'google',
         };
         const accounts = setSessionAndAccountCookies(res, req, user);
         return sendJson(res, 200, { ok: true, user, accounts });
+      } catch {
+        return sendJson(res, 502, { ok: false, error: 'Google credential verification unavailable' });
       }
-      if (body?.action === 'switch_account' && body?.id) {
-        const saved = getSavedAccounts(req);
-        const target = saved.find((a) => a.id === String(body.id));
-        if (!target) return sendJson(res, 404, { ok: false, error: 'Account not found in session' });
-        const accounts = setSessionAndAccountCookies(res, req, target);
-        return sendJson(res, 200, { ok: true, user: target, accounts });
-      }
-      if (body?.action === 'remove_account' && body?.id) {
-        const accounts = removeSavedAccount(res, req, body.id);
-        const active = getSessionUser(req);
-        const user = active && active.id === String(body.id) ? null : active;
-        return sendJson(res, 200, { ok: true, user, accounts });
-      }
-    } catch {}
-    return sendJson(res, 200, { ok: true });
+    }
+    if (body.action === 'switch_account' && body.id) {
+      const saved = getSavedAccounts(req);
+      const target = saved.find((a) => a.id === String(body.id));
+      if (!target) return sendJson(res, 404, { ok: false, error: 'Account not found in session' });
+      const accounts = setSessionAndAccountCookies(res, req, target);
+      return sendJson(res, 200, { ok: true, user: target, accounts });
+    }
+    if (body.action === 'remove_account' && body.id) {
+      const accounts = removeSavedAccount(res, req, body.id);
+      const active = getSessionUser(req);
+      const user = active && active.id === String(body.id) ? null : active;
+      return sendJson(res, 200, { ok: true, user, accounts });
+    }
+
+    return sendJson(res, 400, { ok: false, error: 'Unknown or incomplete action' });
   }
 
   res.setHeader('Allow', 'GET, POST');

@@ -12,6 +12,7 @@
   let spectrumCanvas = null;
   let spectrumCtx = null;
   let animFrameId = null;
+  let nudgeHoldUntil = 0;
 
   function ensureStyles() {
     if (document.getElementById('audify-eq-styles')) return;
@@ -21,7 +22,7 @@
       #audify-eq-overlay {
         position: fixed;
         inset: 0;
-        z-index: 99999;
+        z-index: 999999;
         background: rgba(3, 3, 5, 0.78);
         backdrop-filter: blur(20px) saturate(180%);
         -webkit-backdrop-filter: blur(20px) saturate(180%);
@@ -337,7 +338,7 @@
     modalEl.setAttribute('aria-modal', 'true');
 
     modalEl.innerHTML = `
-      <div id="audify-eq-card" class="squeeze">
+      <div id="audify-eq-card">
         <div class="audify-eq-header">
           <div class="audify-eq-title">
             <span>🎚️ MASTER EQ & BEAT FX</span>
@@ -443,7 +444,7 @@
     }
 
     // Canvas setup
-    spectrumCanvas = document.getElementById('audify-spectrum-canvas');
+    spectrumCanvas = modalEl.querySelector('#audify-spectrum-canvas');
     if (spectrumCanvas) spectrumCtx = spectrumCanvas.getContext('2d');
 
     // Event Listeners
@@ -451,7 +452,7 @@
       if (e.target === modalEl) closeEqModal();
     });
 
-    const closeBtn = document.getElementById('audify-eq-close-btn');
+    const closeBtn = modalEl.querySelector('#audify-eq-close-btn');
     if (closeBtn) {
       closeBtn.onclick = (e) => {
         e.stopPropagation();
@@ -465,7 +466,7 @@
     }
 
     // Beat Sync Calibration Buttons
-    const syncTapBtn = document.getElementById('audify-sync-tap-btn');
+    const syncTapBtn = modalEl.querySelector('#audify-sync-tap-btn');
     if (syncTapBtn) {
       syncTapBtn.onclick = () => {
         window.__audify_beat_analyzer?.syncDownbeatNow?.();
@@ -474,57 +475,71 @@
       };
     }
 
-    const nudgeBackBtn = document.getElementById('audify-nudge-back-btn');
+    const nudgeBackBtn = modalEl.querySelector('#audify-nudge-back-btn');
     if (nudgeBackBtn) {
       nudgeBackBtn.onclick = () => {
         const tot = window.__audify_beat_analyzer?.nudgeBeatPhase?.(-50) ?? -50;
-        const bpmEl = document.getElementById('audify-eq-bpm-readout');
+        nudgeHoldUntil = Date.now() + 1500;
+        const bpmEl = modalEl.querySelector('#audify-eq-bpm-readout');
         if (bpmEl) bpmEl.textContent = `NUDGE: ${tot > 0 ? '+' : ''}${tot}ms`;
       };
     }
 
-    const nudgeFwdBtn = document.getElementById('audify-nudge-fwd-btn');
+    const nudgeFwdBtn = modalEl.querySelector('#audify-nudge-fwd-btn');
     if (nudgeFwdBtn) {
       nudgeFwdBtn.onclick = () => {
         const tot = window.__audify_beat_analyzer?.nudgeBeatPhase?.(50) ?? 50;
-        const bpmEl = document.getElementById('audify-eq-bpm-readout');
+        nudgeHoldUntil = Date.now() + 1500;
+        const bpmEl = modalEl.querySelector('#audify-eq-bpm-readout');
         if (bpmEl) bpmEl.textContent = `NUDGE: ${tot > 0 ? '+' : ''}${tot}ms`;
       };
     }
 
     // Sliders
-    const bSlider = document.getElementById('audify-slider-bass');
-    const mSlider = document.getElementById('audify-slider-mid');
-    const tSlider = document.getElementById('audify-slider-treble');
-    const rSlider = document.getElementById('audify-slider-reactivity');
+    const bSlider = modalEl.querySelector('#audify-slider-bass');
+    const mSlider = modalEl.querySelector('#audify-slider-mid');
+    const tSlider = modalEl.querySelector('#audify-slider-treble');
+    const rSlider = modalEl.querySelector('#audify-slider-reactivity');
 
-    bSlider.oninput = (e) => {
-      const v = parseFloat(e.target.value);
-      document.getElementById('audify-val-bass').textContent = (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
-      window.__audify_beat_analyzer?.setBass(v);
-      highlightPreset(null);
-    };
+    if (bSlider) {
+      bSlider.oninput = (e) => {
+        const v = parseFloat(e.target.value);
+        const valEl = modalEl.querySelector('#audify-val-bass');
+        if (valEl) valEl.textContent = (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
+        window.__audify_beat_analyzer?.setBass(v);
+        highlightPreset(null);
+      };
+    }
 
-    mSlider.oninput = (e) => {
-      const v = parseFloat(e.target.value);
-      document.getElementById('audify-val-mid').textContent = (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
-      window.__audify_beat_analyzer?.setMid(v);
-      highlightPreset(null);
-    };
+    if (mSlider) {
+      mSlider.oninput = (e) => {
+        const v = parseFloat(e.target.value);
+        const valEl = modalEl.querySelector('#audify-val-mid');
+        if (valEl) valEl.textContent = (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
+        window.__audify_beat_analyzer?.setMid(v);
+        highlightPreset(null);
+      };
+    }
 
-    tSlider.oninput = (e) => {
-      const v = parseFloat(e.target.value);
-      document.getElementById('audify-val-treble').textContent = (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
-      window.__audify_beat_analyzer?.setTreble(v);
-      highlightPreset(null);
-    };
+    if (tSlider) {
+      tSlider.oninput = (e) => {
+        const v = parseFloat(e.target.value);
+        const valEl = modalEl.querySelector('#audify-val-treble');
+        if (valEl) valEl.textContent = (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
+        window.__audify_beat_analyzer?.setTreble(v);
+        highlightPreset(null);
+      };
+    }
 
-    rSlider.oninput = (e) => {
-      const v = parseFloat(e.target.value);
-      document.getElementById('audify-val-reactivity').textContent = v.toFixed(1) + 'x';
-      window.__audify_beat_analyzer?.setReactivity(v);
-      highlightPreset(null);
-    };
+    if (rSlider) {
+      rSlider.oninput = (e) => {
+        const v = parseFloat(e.target.value);
+        const valEl = modalEl.querySelector('#audify-val-reactivity');
+        if (valEl) valEl.textContent = v.toFixed(1) + 'x';
+        window.__audify_beat_analyzer?.setReactivity(v);
+        highlightPreset(null);
+      };
+    }
 
     // Preset buttons
     modalEl.querySelectorAll('.audify-eq-preset-btn[data-preset]').forEach(btn => {
@@ -557,6 +572,16 @@
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && modalEl?.classList.contains('open')) {
+        const myZ = parseInt(getComputedStyle(modalEl).zIndex, 10) || 999999;
+        const occluding = [
+          document.querySelector('.audify-google-backdrop'),
+          document.querySelector('.audify-liked-backdrop'),
+          document.querySelector('#audify-artist-explorer:not(.hidden)'),
+          document.querySelector('#audify-bg-dj-panel.open'),
+        ].filter(Boolean).some((el) => (parseInt(getComputedStyle(el).zIndex, 10) || 0) > myZ);
+        if (occluding) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
         closeEqModal();
       }
     });
@@ -569,26 +594,30 @@
     const s = window.__audify_beat_analyzer?.getSettings();
     if (!s || !modalEl) return;
 
-    const bSlider = document.getElementById('audify-slider-bass');
-    const mSlider = document.getElementById('audify-slider-mid');
-    const tSlider = document.getElementById('audify-slider-treble');
-    const rSlider = document.getElementById('audify-slider-reactivity');
+    const bSlider = modalEl.querySelector('#audify-slider-bass');
+    const mSlider = modalEl.querySelector('#audify-slider-mid');
+    const tSlider = modalEl.querySelector('#audify-slider-treble');
+    const rSlider = modalEl.querySelector('#audify-slider-reactivity');
 
     if (bSlider) {
       bSlider.value = s.bass;
-      document.getElementById('audify-val-bass').textContent = (s.bass > 0 ? '+' : '') + s.bass.toFixed(1) + ' dB';
+      const valEl = modalEl.querySelector('#audify-val-bass');
+      if (valEl) valEl.textContent = (s.bass > 0 ? '+' : '') + s.bass.toFixed(1) + ' dB';
     }
     if (mSlider) {
       mSlider.value = s.mid;
-      document.getElementById('audify-val-mid').textContent = (s.mid > 0 ? '+' : '') + s.mid.toFixed(1) + ' dB';
+      const valEl = modalEl.querySelector('#audify-val-mid');
+      if (valEl) valEl.textContent = (s.mid > 0 ? '+' : '') + s.mid.toFixed(1) + ' dB';
     }
     if (tSlider) {
       tSlider.value = s.treble;
-      document.getElementById('audify-val-treble').textContent = (s.treble > 0 ? '+' : '') + s.treble.toFixed(1) + ' dB';
+      const valEl = modalEl.querySelector('#audify-val-treble');
+      if (valEl) valEl.textContent = (s.treble > 0 ? '+' : '') + s.treble.toFixed(1) + ' dB';
     }
     if (rSlider) {
       rSlider.value = s.reactivity;
-      document.getElementById('audify-val-reactivity').textContent = s.reactivity.toFixed(1) + 'x';
+      const valEl = modalEl.querySelector('#audify-val-reactivity');
+      if (valEl) valEl.textContent = s.reactivity.toFixed(1) + 'x';
     }
 
     highlightPreset(s.preset);
@@ -615,7 +644,8 @@
 
   function updateSpectrumCanvasDimensions() {
     if (!spectrumCanvas || !spectrumCanvas.isConnected) {
-      spectrumCanvas = document.getElementById('audify-spectrum-canvas');
+      spectrumCanvas = modalEl?.querySelector('#audify-spectrum-canvas') || null;
+      if (spectrumCanvas) spectrumCtx = spectrumCanvas.getContext('2d');
     }
     if (!spectrumCanvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -645,10 +675,11 @@
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     spectrumCtx.clearRect(0, 0, w, h);
 
-    // Update real-time BPM readout if available
-    const bpmEl = document.getElementById('audify-eq-bpm-readout');
-    if (bpmEl) {
-      const bpm = window.__audify_beat_analyzer?.getCurrentBpm?.() || (liveDeck?.cue?.bpm >= 60 ? liveDeck.cue.bpm : 124);
+    // Update real-time BPM readout if available (respect manual nudge hold window)
+    const bpmEl = modalEl.querySelector('#audify-eq-bpm-readout');
+    if (bpmEl && Date.now() >= nudgeHoldUntil) {
+      const liveCueBpm = window.__nauxEngine?.liveDeck?.()?.cue?.bpm;
+      const bpm = window.__audify_beat_analyzer?.getCurrentBpm?.() || (liveCueBpm >= 60 ? liveCueBpm : 124);
       bpmEl.textContent = `${bpm} BPM · LOCKED`;
     }
 
@@ -696,16 +727,13 @@
     }
     isModalOpen = true;
     modalEl.classList.add('open');
-    modalEl.style.display = 'flex';
-    modalEl.style.opacity = '1';
-    modalEl.style.pointerEvents = 'auto';
-    modalEl.style.visibility = 'visible';
-    modalEl.style.zIndex = '999999';
+    modalEl.setAttribute('aria-hidden', 'false');
 
     const btn = document.getElementById('audify-eq-btn');
     if (btn) btn.classList.add('active');
 
     updateSpectrumCanvasDimensions();
+    requestAnimationFrame(updateSpectrumCanvasDimensions);
     syncSlidersFromSettings();
 
     if (!animFrameId) animFrameId = requestAnimationFrame(drawSpectrum);
@@ -716,10 +744,7 @@
     if (!modalEl) return;
     isModalOpen = false;
     modalEl.classList.remove('open');
-    modalEl.style.display = 'none';
-    modalEl.style.opacity = '0';
-    modalEl.style.pointerEvents = 'none';
-    modalEl.style.visibility = 'hidden';
+    modalEl.setAttribute('aria-hidden', 'true');
 
     const btn = document.getElementById('audify-eq-btn');
     if (btn) btn.classList.remove('active');
@@ -766,9 +791,7 @@
   // Eagerly inject modal DOM so it is ready immediately
   createModalDOM();
   if (modalEl) {
-    modalEl.style.display = 'none';
-    modalEl.style.opacity = '0';
-    modalEl.style.pointerEvents = 'none';
+    modalEl.setAttribute('aria-hidden', 'true');
   }
 
   if (document.readyState === 'loading') {

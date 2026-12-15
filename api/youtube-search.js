@@ -35,8 +35,8 @@ function mergeCachedTrackData(tracks, cachedMap) {
       key: c.key ?? t.key,
       camelot: c.camelot ?? t.camelot,
       energy: c.energy ?? t.energy,
-      entrySec: Number.isFinite(Number(c.entrySec)) ? c.entrySec : t.entrySec,
-      exitSec: Number.isFinite(Number(c.exitSec)) ? c.exitSec : t.exitSec,
+      entrySec: (c.entrySec !== null && c.entrySec !== undefined && Number.isFinite(Number(c.entrySec))) ? Number(c.entrySec) : t.entrySec,
+      exitSec: (c.exitSec !== null && c.exitSec !== undefined && Number.isFinite(Number(c.exitSec))) ? Number(c.exitSec) : t.exitSec,
       playFull: typeof c.playFull === 'boolean' ? c.playFull : t.playFull,
       heat: Array.isArray(c.heat) ? c.heat : t.heat,
       cueVotes: c.cueVotes || t.cueVotes || 0,
@@ -47,6 +47,7 @@ function mergeCachedTrackData(tracks, cachedMap) {
 
 export default async function handler(req, res) {
   if (handlePreflight(req, res)) return;
+  loadServerEnv();
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
     return sendJson(res, 405, { error: 'Method not allowed' });
@@ -71,19 +72,22 @@ export default async function handler(req, res) {
     if (!refresh) {
       const mem = memoryCache24h.get(cacheKey);
       if (mem && (Date.now() - mem.time < 24 * 60 * 60 * 1000) && mem.data?.results?.length >= 20) {
-        return sendJson(res, 200, { ok: true, cached: true, ...mem.data }, 's-maxage=86400, stale-while-revalidate=86400');
+        const cachedMap = await getTracksByIds(mem.data.results.map((t) => t.id)).catch(() => ({}));
+        const merged = mergeCachedTrackData(mem.data.results, cachedMap);
+        return sendJson(res, 200, { ok: true, cached: true, ...mem.data, results: merged, tracks: merged }, 's-maxage=86400, stale-while-revalidate=86400');
       }
       try {
         const dbCached = await getCachedPlaylist(cacheKey, 24);
         if (dbCached && Array.isArray(dbCached.results) && dbCached.results.length >= 20) {
-          const payload = { ...dbCached, tracks: dbCached.results };
+          const cachedMap = await getTracksByIds(dbCached.results.map((t) => t.id)).catch(() => ({}));
+          const merged = mergeCachedTrackData(dbCached.results, cachedMap);
+          const payload = { ...dbCached, results: merged, tracks: merged };
           memoryCache24h.set(cacheKey, { time: Date.now(), data: payload });
           return sendJson(res, 200, { ok: true, cached: true, ...payload }, 's-maxage=86400, stale-while-revalidate=86400');
         }
       } catch {}
     }
 
-    loadServerEnv();
     const apiKey = sanitizeApiKey(process.env.YOUTUBE_API_KEY);
     const useApiKey = apiKey.length >= 20 && /^AIza/i.test(apiKey);
 
@@ -98,7 +102,7 @@ export default async function handler(req, res) {
         }
       }
       if (!tracks || !tracks.length) {
-        const plPub = await fetchYouTubePlaylistPublic(catConfig.playlistId, 35).catch(() => null);
+        const plPub = await fetchYouTubePlaylistPublic(catConfig.playlistId, 35, catConfig).catch(() => null);
         if (plPub?.results?.length) tracks = plPub.results;
       }
     }
@@ -278,7 +282,7 @@ export default async function handler(req, res) {
     );
   } catch (err) {
     console.error('YouTube handler error:', err?.message);
-    return sendJson(res, 502, {
+    return sendJson(res, err?.status || 502, {
       ok: false,
       error: err?.message || 'YouTube search/playlist failed.',
     });

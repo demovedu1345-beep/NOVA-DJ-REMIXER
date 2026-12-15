@@ -2,9 +2,12 @@ package party.audify.dj
 
 import android.content.ComponentName
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -14,6 +17,7 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.common.util.concurrent.ListenableFuture
+import org.json.JSONObject
 
 @CapacitorPlugin(name = "AudifyAudio")
 class AudifyAudioPlugin : Plugin() {
@@ -21,9 +25,54 @@ class AudifyAudioPlugin : Plugin() {
     private var controller: MediaController? = null
     private var queueRevision: Int = 0
     private var userPaused: Boolean = false
+    private val clipStartMsList: MutableList<Long> = mutableListOf()
+    private val progressHandler = Handler(Looper.getMainLooper())
+    private var progressRunning = false
+
+    private val progressRunnable = object : Runnable {
+        override fun run() {
+            val mc = controller
+            if (mc != null && mc.isPlaying) {
+                val absSec = (getCurrentClipStartMs(mc) + mc.currentPosition.coerceAtLeast(0L)) / 1000.0
+                notifyListeners(
+                    "progress",
+                    JSObject()
+                        .put("seconds", absSec)
+                        .put("index", mc.currentMediaItemIndex)
+                        .put("revision", queueRevision)
+                )
+                progressHandler.postDelayed(this, 1000L)
+            } else {
+                progressRunning = false
+            }
+        }
+    }
 
     override fun load() {
         connectToService {}
+    }
+
+    private fun startProgressLoop() {
+        if (progressRunning) return
+        progressRunning = true
+        progressHandler.post(progressRunnable)
+    }
+
+    private fun stopProgressLoop() {
+        progressRunning = false
+        progressHandler.removeCallbacks(progressRunnable)
+    }
+
+    private fun safeOptString(obj: JSONObject, key: String, fallback: String = ""): String {
+        if (obj.isNull(key)) return fallback
+        val raw = obj.optString(key, fallback)
+        if (raw.isBlank() || raw.equals("null", ignoreCase = true)) return fallback
+        return raw
+    }
+
+    private fun getCurrentClipStartMs(mc: MediaController): Long {
+        val idx = mc.currentMediaItemIndex
+        return if (idx in clipStartMsList.indices) clipStartMsList[idx] else 0L
     }
 
     private fun connectToService(onReady: (MediaController) -> Unit) {
@@ -47,19 +96,38 @@ class AudifyAudioPlugin : Plugin() {
                                 val label = when (playbackState) {
                                     Player.STATE_BUFFERING -> "BUFFERING"
                                     Player.STATE_READY -> if (mc.playWhenReady) "PLAYING" else "READY"
-                                    Player.STATE_ENDED -> "ENDED"
+                                    Player.STATE_ENDED -> {
+                                        stopProgressLoop()
+                                        "ENDED"
+                                    }
                                     else -> "IDLE"
                                 }
                                 emitState(label)
                             }
 
                             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                                if (isPlaying) emitState("PLAYING")
-                                else if (userPaused) emitState("PAUSED")
+                                if (isPlaying) {
+                                    emitState("PLAYING")
+                                    startProgressLoop()
+                                } else {
+                                    stopProgressLoop()
+                                    if (userPaused) emitState("PAUSED")
+                                }
                             }
 
                             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                                 emitState(if (mc.isPlaying) "PLAYING" else "READY")
+                            }
+
+                            override fun onPlayerError(error: PlaybackException) {
+                                stopProgressLoop()
+                                notifyListeners(
+                                    "audioError",
+                                    JSObject()
+                                        .put("message", error.message ?: "Playback error")
+                                        .put("code", error.errorCodeName)
+                                )
+                                emitState("ERROR")
                             }
                         })
                     }
@@ -69,6 +137,12 @@ class AudifyAudioPlugin : Plugin() {
                 }
             }, ContextCompat.getMainExecutor(context))
         }
+    }
+
+    @PluginMethod
+    fun getApiOrigin(call: PluginCall) {
+        val origin = config.getString("apiOrigin", "https://audify-ai-dj.vercel.app")
+        call.resolve(JSObject().put("apiOrigin", origin))
     }
 
     @PluginMethod
@@ -82,17 +156,18 @@ class AudifyAudioPlugin : Plugin() {
         val autoplay = call.getBoolean("autoplay") ?: true
 
         val items = mutableListOf<MediaItem>()
+        val nextStartMsList = mutableListOf<Long>()
         for (i in 0 until rawTracks.length()) {
             val obj = rawTracks.optJSONObject(i) ?: continue
-            val url = obj.optString("audioUrl", "")
+            val url = safeOptString(obj, "audioUrl", "")
             if (url.isEmpty()) continue
 
-            val songId = obj.optString("song_id", "track-$i")
-            val title = obj.optString("title", "Audify Track")
-            val artist = obj.optString("artist", "Audify DJ")
-            val artworkUrl = obj.optString("artworkUrl", "")
+            val songId = safeOptString(obj, "song_id", "track-$i")
+            val title = safeOptString(obj, "title", "Audify Track")
+            val artist = safeOptString(obj, "artist", "Audify DJ")
+            val artworkUrl = safeOptString(obj, "artworkUrl", "")
             val startMs = (obj.optDouble("entry_sec", 0.0).coerceAtLeast(0.0) * 1000).toLong()
-            val exitSec = obj.optDouble("exit_sec", -1.0)
+            val exitSec = if (obj.isNull("exit_sec")) -1.0 else obj.optDouble("exit_sec", -1.0)
             val playFull = obj.optBoolean("play_full", false)
 
             val metaBuilder = MediaMetadata.Builder()
@@ -114,12 +189,16 @@ class AudifyAudioPlugin : Plugin() {
                         .setEndPositionMs((exitSec * 1000).toLong())
                         .build()
                 )
+                nextStartMsList.add(startMs)
             } else if (startMs > 0) {
                 builder.setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder()
                         .setStartPositionMs(startMs)
                         .build()
                 )
+                nextStartMsList.add(startMs)
+            } else {
+                nextStartMsList.add(0L)
             }
             items.add(builder.build())
         }
@@ -127,10 +206,25 @@ class AudifyAudioPlugin : Plugin() {
         queueRevision = rev
         userPaused = !autoplay
         connectToService { mc ->
-            mc.setMediaItems(items, startIdx.coerceIn(0, (items.size - 1).coerceAtLeast(0)), 0L)
+            if (rev != queueRevision) {
+                call.resolve(JSObject().put("loaded", 0).put("revision", queueRevision).put("stale", true))
+                return@connectToService
+            }
+            clipStartMsList.clear()
+            clipStartMsList.addAll(nextStartMsList)
+            if (items.isEmpty()) {
+                stopProgressLoop()
+                mc.stop()
+                mc.clearMediaItems()
+                emitState("IDLE")
+                call.resolve(JSObject().put("loaded", 0).put("revision", queueRevision))
+                return@connectToService
+            }
+            val safeIdx = startIdx.coerceIn(0, items.size - 1)
+            mc.setMediaItems(items, safeIdx, 0L)
             mc.prepare()
             mc.playWhenReady = autoplay
-            call.resolve(JSObject().put("loaded", items.size).put("revision", queueRevision))
+            call.resolve(JSObject().put("loaded", items.size).put("revision", queueRevision).put("index", safeIdx))
         }
     }
 
@@ -156,8 +250,10 @@ class AudifyAudioPlugin : Plugin() {
     fun seek(call: PluginCall) {
         val sec = call.getDouble("seconds") ?: 0.0
         connectToService { mc ->
-            mc.seekTo((sec.coerceAtLeast(0.0) * 1000).toLong())
-            call.resolve(JSObject().put("seconds", sec))
+            val clipStartMs = getCurrentClipStartMs(mc)
+            val relMs = ((sec.coerceAtLeast(0.0) * 1000).toLong() - clipStartMs).coerceAtLeast(0L)
+            mc.seekTo(relMs)
+            call.resolve(JSObject().put("seconds", (clipStartMs + relMs) / 1000.0))
         }
     }
 
@@ -182,13 +278,14 @@ class AudifyAudioPlugin : Plugin() {
     fun getState(call: PluginCall) {
         connectToService { mc ->
             val st = if (mc.isPlaying) "PLAYING" else if (userPaused) "PAUSED" else "IDLE"
+            val absSec = (getCurrentClipStartMs(mc) + mc.currentPosition.coerceAtLeast(0L)) / 1000.0
             call.resolve(
                 JSObject()
                     .put("state", st)
                     .put("index", mc.currentMediaItemIndex)
                     .put("revision", queueRevision)
                     .put("songId", mc.currentMediaItem?.mediaId ?: "")
-                    .put("position", mc.currentPosition / 1000.0)
+                    .put("position", absSec)
             )
         }
     }
@@ -204,6 +301,7 @@ class AudifyAudioPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        stopProgressLoop()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
         controller = null

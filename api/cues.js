@@ -27,6 +27,19 @@ export default async function handler(req, res) {
       if (!body?.trackId) {
         return sendJson(res, 400, { ok: false, error: 'trackId required' });
       }
+      const hasEntry = body.entrySec !== undefined && body.entrySec !== null && body.entrySec !== '';
+      const hasExit = body.exitSec !== undefined && body.exitSec !== null && body.exitSec !== '';
+      const entrySec = hasEntry ? Number(body.entrySec) : null;
+      const exitSec = hasExit ? Number(body.exitSec) : null;
+      if (hasEntry && (!Number.isFinite(entrySec) || entrySec < 0)) {
+        return sendJson(res, 400, { ok: false, error: 'entrySec must be >= 0' });
+      }
+      if (hasExit && (!Number.isFinite(exitSec) || exitSec <= 0)) {
+        return sendJson(res, 400, { ok: false, error: 'exitSec must be > 0' });
+      }
+      if (hasEntry && hasExit && entrySec >= exitSec) {
+        return sendJson(res, 400, { ok: false, error: 'Cue bounds must satisfy 0 <= entrySec < exitSec' });
+      }
       const result = await updateTrackCue(body);
       return sendJson(res, 200, { ok: true, ...result });
     } catch (err) {

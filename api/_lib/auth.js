@@ -4,12 +4,23 @@ const COOKIE_NAME = 'audify_session';
 const ACCOUNTS_COOKIE = 'audify_accounts';
 const STATE_COOKIE = 'audify_oauth_state';
 
-function getSecret() {
-  return process.env.SESSION_SECRET || process.env.GOOGLE_CLIENT_SECRET || 'audify-dj-dev-session-secret-2026';
+let warnedMissingSecret = false;
+
+export function getSessionSecret() {
+  const configured = process.env.SESSION_SECRET || process.env.GOOGLE_CLIENT_SECRET;
+  if (configured) return configured;
+  if (process.env.ENFORCE_AUTH_SECRET === '1') {
+    throw new Error('SESSION_SECRET or GOOGLE_CLIENT_SECRET is required when ENFORCE_AUTH_SECRET=1');
+  }
+  if (!warnedMissingSecret) {
+    warnedMissingSecret = true;
+    console.warn('[auth] SESSION_SECRET/GOOGLE_CLIENT_SECRET not configured; using fallback dev session secret.');
+  }
+  return 'audify-dj-dev-session-secret-2026';
 }
 
 function sign(payloadB64) {
-  return crypto.createHmac('sha256', getSecret()).update(payloadB64).digest('base64url');
+  return crypto.createHmac('sha256', getSessionSecret()).update(payloadB64).digest('base64url');
 }
 
 function signJson(obj) {
@@ -47,10 +58,46 @@ export function parseCookies(req) {
   return out;
 }
 
+function getConfiguredAppOrigin() {
+  const raw = String(process.env.APP_ORIGIN || '').trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return { origin: u.origin, host: u.host.toLowerCase(), proto: u.protocol.replace(':', '') };
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedHost(host) {
+  if (!host || /[\s\\/@?#]/.test(host)) return false;
+  const configured = getConfiguredAppOrigin();
+  if (configured && host === configured.host) return true;
+  return (
+    /^localhost(?::\d{1,5})?$/.test(host) ||
+    /^127\.0\.0\.1(?::\d{1,5})?$/.test(host) ||
+    /^audify[a-z0-9-]*\.vercel\.app(?::\d{1,5})?$/.test(host) ||
+    /^(?:[a-z0-9-]+\.)*naux\.party(?::\d{1,5})?$/.test(host)
+  );
+}
+
 export function getOrigin(req) {
-  const proto = String(req?.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
-  const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || 'audify-ai-dj.vercel.app').split(',')[0].trim();
-  return `${proto}://${host}`;
+  const rawProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const rawHost = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim().toLowerCase();
+  if (isAllowedHost(rawHost)) {
+    const isLocal = rawHost.startsWith('localhost') || rawHost.startsWith('127.0.0.1');
+    let proto = 'https';
+    if (isLocal) {
+      if (rawProto === 'http' || (!rawProto && !req?.socket?.encrypted)) {
+        proto = 'http';
+      }
+    } else if (rawProto === 'http' || rawProto === 'https') {
+      proto = rawProto;
+    }
+    return `${proto}://${rawHost}`;
+  }
+  const configured = getConfiguredAppOrigin();
+  return configured ? configured.origin : 'https://audify-ai-dj.vercel.app';
 }
 
 export function isOAuthConfigured() {
@@ -59,11 +106,11 @@ export function isOAuthConfigured() {
 
 export function normalizeUser(user) {
   return {
-    id: String(user.id || user.sub || ''),
-    email: String(user.email || ''),
-    name: String(user.name || user.email || 'Audify User'),
-    picture: user.picture ? String(user.picture) : null,
-    provider: user.provider || 'google',
+    id: String(user?.id || user?.sub || '').trim(),
+    email: String(user?.email || '').trim().toLowerCase(),
+    name: String(user?.name || user?.email || 'Audify User').trim(),
+    picture: user?.picture ? String(user.picture) : null,
+    provider: user?.provider || 'google',
   };
 }
 
@@ -147,6 +194,10 @@ export function clearSessionCookie(res, req) {
 
 export function setStateCookie(res, req, state) {
   appendSetCookie(res, `${STATE_COOKIE}=${encodeURIComponent(state)}; ${cookieFlags(req, 600)}`);
+}
+
+export function clearStateCookie(res, req) {
+  appendSetCookie(res, `${STATE_COOKIE}=; ${cookieFlags(req, 0)}`);
 }
 
 export function readStateCookie(req) {

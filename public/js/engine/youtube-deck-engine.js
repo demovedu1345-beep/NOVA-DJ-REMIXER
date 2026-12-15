@@ -6,23 +6,35 @@ export function loadYouTubeIframeApi(timeoutMs = 15000) {
   }
   if (!ytApiPromise) {
     ytApiPromise = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        ytApiPromise = null;
-        reject(new Error('YouTube IFrame API timed out. Check network or script blockers.'));
-      }, timeoutMs);
-
       const prev = window.onYouTubeIframeAPIReady;
-      window.onYouTubeIframeAPIReady = () => {
+      const script = document.createElement('script');
+
+      const cleanup = () => {
         clearTimeout(timer);
+        if (window.onYouTubeIframeAPIReady === onReady) {
+          window.onYouTubeIframeAPIReady = prev;
+        }
+      };
+
+      const onReady = () => {
+        cleanup();
         prev?.();
         resolve(window.YT);
       };
 
-      const script = document.createElement('script');
+      const timer = setTimeout(() => {
+        cleanup();
+        try { script.remove(); } catch {}
+        ytApiPromise = null;
+        reject(new Error('YouTube IFrame API timed out. Check network or script blockers.'));
+      }, timeoutMs);
+
+      window.onYouTubeIframeAPIReady = onReady;
       script.src = 'https://www.youtube.com/iframe_api';
       script.async = true;
       script.onerror = () => {
-        clearTimeout(timer);
+        cleanup();
+        try { script.remove(); } catch {}
         ytApiPromise = null;
         reject(new Error('Failed to download YouTube IFrame API.'));
       };
@@ -37,11 +49,17 @@ export class YouTubeDeckEngine {
     this.host = hostEl;
     this.cb = callbacks;
     this.ready = false;
+    this.destroyed = false;
+    this._initPromise = null;
+    this._initCleanups = new Set();
     this.decks = {
-      A: { id: 'A', player: null, status: 'empty', track: null, timer: null, role: 'preload' },
-      B: { id: 'B', player: null, status: 'empty', track: null, timer: null, role: 'preload' },
+      A: { id: 'A', player: null, status: 'empty', track: null, timer: null, role: 'preload', loadEpoch: 0 },
+      B: { id: 'B', player: null, status: 'empty', track: null, timer: null, role: 'preload', loadEpoch: 0 },
     };
     this.fadeTimer = null;
+    this.crossfadeResolve = null;
+    this.fadeOutTimers = new Set();
+    this.fadeOutResolvers = new Set();
     this.readyResolvers = { A: null, B: null };
     this.cueWaiters = { A: [], B: [] };
 
@@ -61,44 +79,102 @@ export class YouTubeDeckEngine {
   }
 
   async init() {
+    if (this.destroyed) throw new Error('YouTubeDeckEngine destroyed.');
     if (this.ready) return;
-    const YT = await loadYouTubeIframeApi();
-    await Promise.all([
-      this.#createPlayer(YT, this.decks.A),
-      this.#createPlayer(YT, this.decks.B),
-    ]);
-    this.ready = true;
+    if (this._initPromise) return this._initPromise;
+    this._initPromise = (async () => {
+      const YT = await loadYouTubeIframeApi();
+      if (this.destroyed) throw new Error('YouTubeDeckEngine destroyed.');
+      await Promise.all([
+        this.#createPlayer(YT, this.decks.A),
+        this.#createPlayer(YT, this.decks.B),
+      ]);
+      if (!this.destroyed) this.ready = true;
+    })().finally(() => {
+      this._initPromise = null;
+    });
+    return this._initPromise;
   }
 
   #createPlayer(YT, deck) {
     return new Promise((resolve, reject) => {
+      if (this.destroyed) return reject(new Error('YouTubeDeckEngine destroyed.'));
       const slot = document.createElement('div');
       slot.id = `nova-yt-deck-${deck.id}`;
       this.host.appendChild(slot);
 
-      const timeout = setTimeout(() => reject(new Error(`YT Deck ${deck.id} init timeout`)), 15000);
-      deck.player = new YT.Player(slot, {
-        width: '320',
-        height: '180',
-        playerVars: {
-          autoplay: 0,
-          controls: 0,
-          disablekb: 1,
-          fs: 0,
-          iv_load_policy: 3,
-          playsinline: 1,
-          rel: 0,
-          origin: window.location.origin,
-        },
-        events: {
-          onReady: () => {
-            clearTimeout(timeout);
-            resolve();
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timeout);
+        this._initCleanups.delete(abortInit);
+      };
+      const abortInit = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(`YT Deck ${deck.id} init aborted`));
+      };
+      this._initCleanups.add(abortInit);
+
+      const timeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(`YT Deck ${deck.id} init timeout`));
+      }, 15000);
+
+      const origCreate = document.createElement.bind(document);
+      document.createElement = function (tag, opts) {
+        const el = origCreate(tag, opts);
+        if (typeof tag === 'string' && tag.toLowerCase() === 'iframe') {
+          try {
+            el.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+          } catch {}
+        }
+        return el;
+      };
+      try {
+        deck.player = new YT.Player(slot, {
+          width: '320',
+          height: '180',
+          playerVars: {
+            autoplay: 0,
+            controls: 0,
+            disablekb: 1,
+            fs: 0,
+            iv_load_policy: 3,
+            playsinline: 1,
+            rel: 0,
+            origin: window.location.origin,
           },
-          onStateChange: (ev) => this.#onStateChange(deck, ev.data),
-          onError: (ev) => this.#onError(deck, ev.data),
-        },
-      });
+          events: {
+            onReady: () => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              try {
+                const ifr = deck.player?.getIframe?.();
+                if (ifr) ifr.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+              } catch {}
+              resolve();
+            },
+            onStateChange: (ev) => this.#onStateChange(deck, ev.data),
+            onError: (ev) => this.#onError(deck, ev.data),
+          },
+        });
+        try {
+          const ifr = deck.player?.getIframe?.();
+          if (ifr) ifr.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+        } catch {}
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          reject(err);
+        }
+      } finally {
+        document.createElement = origCreate;
+      }
     });
   }
 
@@ -110,8 +186,8 @@ export class YouTubeDeckEngine {
   }
 
   #onStateChange(deck, stateCode) {
-    if (!deck.track) return;
-    // 1 = PLAYING, 0 = ENDED
+    if (this.destroyed || !deck.track) return;
+    // 1 = PLAYING, 5 = CUED, 0 = ENDED
     if (stateCode === 1) {
       // Whenever a track starts playing (stateCode === 1), immediately restore volume to 100% and unmute
       if (deck.role === 'live' || this.activeDeckId === deck.id) {
@@ -157,19 +233,45 @@ export class YouTubeDeckEngine {
         this.readyResolvers[deck.id]?.(true);
         this.readyResolvers[deck.id] = null;
       }
+    } else if (stateCode === 5) {
+      if (deck.status === 'loading' && deck.role === 'preload') {
+        clearTimeout(deck.timer);
+        deck.status = 'ready';
+        this.#resolveCueWaiters(deck.id, true);
+        this.cb.onDeckReady?.(deck.id, deck.track);
+      } else if (deck.status === 'loading' && deck.role === 'live') {
+        if (!deck._cuedPlayTried) {
+          deck._cuedPlayTried = true;
+          try { deck.player.playVideo?.(); } catch {}
+        } else if (!deck._cuedMutedTried) {
+          deck._cuedMutedTried = true;
+          try {
+            deck.player.mute?.();
+            deck.player.playVideo?.();
+          } catch {}
+        }
+      } else if (deck.status === 'waiting-fade' && !deck._cuedFadeTried) {
+        deck._cuedFadeTried = true;
+        try {
+          deck.player.mute?.();
+          deck.player.setVolume?.(0);
+          deck.player.playVideo?.();
+        } catch {}
+      }
     } else if (stateCode === 0 && deck.role === 'live' && deck.status === 'live') {
       this.cb.onTrackEnded?.(deck.id, deck.track);
     }
   }
 
   #onError(deck, code) {
+    if (this.destroyed) return;
     clearTimeout(deck.timer);
     this.#resolveCueWaiters(deck.id, false);
     if (this.readyResolvers[deck.id]) {
       this.readyResolvers[deck.id](false);
       this.readyResolvers[deck.id] = null;
     }
-    const unplayableCodes = [100, 101, 150, 'timeout'];
+    const unplayableCodes = [2, 5, 100, 101, 150, 'timeout'];
     const isUnplayable = unplayableCodes.includes(code);
     this.cb.onDeckError?.(deck.id, deck.track, code);
     if (isUnplayable && deck.track) {
@@ -203,22 +305,30 @@ export class YouTubeDeckEngine {
         }
       }
     } catch {}
-    track.videoId = 'BddP6PYo2gs';
-    return track.videoId;
+    return null;
   }
 
   async load(deckId, track, role = 'preload', playMode = 'club') {
     const deck = this.decks[deckId];
-    if (!deck?.player || !track) return;
+    if (this.destroyed || !deck?.player || !track) return false;
     clearTimeout(deck.timer);
     this.#resolveCueWaiters(deckId, false);
+    const epoch = (deck.loadEpoch = (deck.loadEpoch || 0) + 1);
     deck.track = track;
     deck.role = role;
     deck.status = 'loading';
+    deck._cuedPlayTried = false;
+    deck._cuedMutedTried = false;
+    deck._cuedFadeTried = false;
 
-    await this.ensureTrackVideoId(track);
+    const videoId = await this.ensureTrackVideoId(track);
+    if (this.destroyed || deck.loadEpoch !== epoch || deck.track !== track) return false;
+    if (!videoId) {
+      this.#onError(deck, 2);
+      return false;
+    }
 
-    const startSec = track.playFull ? 0 : Math.max(0, Number(track.entrySec ?? 0));
+    const startSec = track.playFull ? 0 : Math.max(0, Number(track.entrySec ?? track.entry_sec ?? 0));
 
     try {
       if (role === 'preload') {
@@ -228,18 +338,18 @@ export class YouTubeDeckEngine {
         deck.player.unMute();
         deck.player.setVolume(100);
       }
-      deck.player.loadVideoById({ videoId: track.videoId, startSeconds: startSec });
+      deck.player.loadVideoById({ videoId, startSeconds: startSec });
       if (role === 'live') {
         deck.player.playVideo();
       }
     } catch {}
 
     deck.timer = setTimeout(() => {
-      if (deck.status === 'loading') {
-        this.#resolveCueWaiters(deckId, false);
-        this.cb.onDeckError?.(deckId, track, 'timeout');
+      if (!this.destroyed && deck.loadEpoch === epoch && deck.status === 'loading') {
+        this.#onError(deck, 'timeout');
       }
     }, 18000);
+    return true;
   }
 
   waitForReady(deckId, timeoutMs = 5500) {
@@ -301,10 +411,19 @@ export class YouTubeDeckEngine {
   }
 
   crossfade(outDeckId, inDeckId, durationMs = 5000, style = 'phrase') {
+    if (this.fadeTimer) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    if (this.crossfadeResolve) {
+      const prevResolve = this.crossfadeResolve;
+      this.crossfadeResolve = null;
+      prevResolve();
+    }
     return new Promise((resolve) => {
+      this.crossfadeResolve = resolve;
       const outDeck = this.decks[outDeckId];
       const inDeck = this.decks[inDeckId];
-      if (this.fadeTimer) clearInterval(this.fadeTimer);
 
       const start = performance.now();
       this.fadeTimer = setInterval(() => {
@@ -350,6 +469,7 @@ export class YouTubeDeckEngine {
             inDeck.status = 'live';
             inDeck.role = 'live';
           }
+          if (this.crossfadeResolve === resolve) this.crossfadeResolve = null;
           resolve();
         }
       }, 40);
@@ -361,22 +481,29 @@ export class YouTubeDeckEngine {
       const deck = this.decks[deckId];
       if (!deck?.player) return resolve();
       const start = performance.now();
+      const finishFadeOut = () => {
+        clearInterval(t);
+        this.fadeOutTimers.delete(t);
+        this.fadeOutResolvers.delete(finishFadeOut);
+        resolve();
+      };
+      this.fadeOutResolvers.add(finishFadeOut);
       const t = setInterval(() => {
         const p = Math.min(1, (performance.now() - start) / durationMs);
         try {
           deck.player.setVolume(Math.round(100 * Math.cos((p * Math.PI) / 2)));
         } catch {}
         if (p >= 1) {
-          clearInterval(t);
           try {
             deck.player.pauseVideo();
             deck.player.mute();
           } catch {}
           deck.status = 'empty';
           deck.track = null;
-          resolve();
+          finishFadeOut();
         }
       }, 40);
+      this.fadeOutTimers.add(t);
     });
   }
 
@@ -428,10 +555,27 @@ export class YouTubeDeckEngine {
     this.isCrossfading = false;
     this.preloadingNext = false;
     this.lastPreloadedTrackId = null;
-    if (this.fadeTimer) clearInterval(this.fadeTimer);
+    if (this.fadeTimer) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    if (this.crossfadeResolve) {
+      const res = this.crossfadeResolve;
+      this.crossfadeResolve = null;
+      res();
+    }
+    for (const t of Array.from(this.fadeOutTimers)) clearInterval(t);
+    this.fadeOutTimers.clear();
+    for (const fn of Array.from(this.fadeOutResolvers)) fn();
+    this.fadeOutResolvers.clear();
     for (const id of ['A', 'B']) {
+      this.decks[id].loadEpoch = (this.decks[id].loadEpoch || 0) + 1;
       clearTimeout(this.decks[id].timer);
       this.#resolveCueWaiters(id, false);
+      if (this.readyResolvers[id]) {
+        this.readyResolvers[id](false);
+        this.readyResolvers[id] = null;
+      }
       try {
         this.decks[id].player?.pauseVideo();
         this.decks[id].player?.mute();
@@ -440,6 +584,21 @@ export class YouTubeDeckEngine {
       this.decks[id].track = null;
     }
     this.cb.onPlaybackStateChange?.(this.getPlaybackState());
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.ready = false;
+    for (const abort of Array.from(this._initCleanups)) abort();
+    this._initCleanups.clear();
+    this.stopAll();
+    for (const id of ['A', 'B']) {
+      try { this.decks[id].player?.destroy?.(); } catch {}
+      this.decks[id].player = null;
+    }
+    if (this.host) {
+      try { this.host.innerHTML = ''; } catch {}
+    }
   }
 
   // ==========================================
@@ -490,15 +649,21 @@ export class YouTubeDeckEngine {
   }
 
   async playTrackAtIndex(index, immediate = false) {
-    if (!this.queue.length || index < 0 || index >= this.queue.length) return false;
+    if (this.destroyed || !this.queue.length || index < 0 || index >= this.queue.length) return false;
     this.queueIndex = index;
     const track = this.queue[this.queueIndex];
     if (!track) return false;
 
-    await this.ensureTrackVideoId(track);
-    if (!track.videoId) track.videoId = 'BddP6PYo2gs';
+    const videoId = await this.ensureTrackVideoId(track);
+    if (this.destroyed) return false;
+    if (!videoId) {
+      this.cb.onDeckError?.(this.activeDeckId, track, 2);
+      this.cb.onAutoSkipped?.(track, 2);
+      return false;
+    }
 
     await this.init();
+    if (this.destroyed) return false;
 
     const currentDeckId = this.activeDeckId;
     const targetDeckId = (immediate || !this.isPlaying) ? currentDeckId : (currentDeckId === 'A' ? 'B' : 'A');

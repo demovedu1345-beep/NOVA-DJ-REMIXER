@@ -21,6 +21,9 @@
     isPlaying: false,
   };
 
+  let requestEpoch = 0;
+  let playbackUnsub = null;
+
   function esc(s) {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
@@ -34,18 +37,39 @@
 
   function pauseLegacyYouTube() {
     try {
-      if (window.__nauxEngine && typeof window.__nauxEngine.pause === 'function') {
-        window.__nauxEngine.pause();
+      const eng = window.__nauxEngine;
+      if (eng && eng.started && !eng.finished && !eng.paused && typeof eng.pause === 'function') {
+        eng.pause();
       }
       document.querySelectorAll('video, audio').forEach((el) => {
-        if (el.id !== 'audify-html-audio') {
+        if (el.id !== 'audify-html-audio' && !el.paused) {
           try { el.pause(); } catch {}
         }
       });
     } catch {}
   }
 
+  function ensurePlaybackSubscription() {
+    if (playbackUnsub || !window.__audifyPlayback?.subscribe) return;
+    playbackUnsub = window.__audifyPlayback.subscribe((evt) => {
+      if (!evt || state.mode !== 'background') return;
+      let dirty = false;
+      if (evt.type === 'trackChange' && typeof evt.index === 'number' && evt.index !== state.currentIndex) {
+        state.currentIndex = evt.index;
+        dirty = true;
+      } else if (evt.type === 'state') {
+        const playing = evt.state === 'PLAYING' || evt.state === 'LOADING' || evt.state === 'BUFFERING';
+        if (playing !== state.isPlaying) {
+          state.isPlaying = playing;
+          dirty = true;
+        }
+      }
+      if (dirty && state.panelOpen) renderPanel();
+    });
+  }
+
   async function fetchBackgroundSet(vibe = state.vibe) {
+    const epoch = ++requestEpoch;
     state.loading = true;
     state.vibe = vibe;
     state.status = `Loading authorized ${vibe.toUpperCase()} background DJ set...`;
@@ -56,7 +80,8 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ backgroundOnly: true, mode: 'background', vibe, count: 30 }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (epoch !== requestEpoch) return;
       if (!res.ok || !Array.isArray(data?.cues)) {
         throw new Error(data?.error || `HTTP ${res.status}`);
       }
@@ -82,17 +107,21 @@
       state.currentIndex = 0;
       state.status = `${state.tracks.length} background-ready Audius tracks loaded (full-track playback).`;
     } catch (err) {
+      if (epoch !== requestEpoch) return;
       state.tracks = [];
       state.status = `Unavailable: ${err?.message || 'Could not load background streams.'}`;
     } finally {
-      state.loading = false;
-      renderPanel();
+      if (epoch === requestEpoch) {
+        state.loading = false;
+        renderPanel();
+      }
     }
   }
 
   async function searchAudiusBackground(query) {
     const q = String(query || '').trim();
     if (!q) return fetchBackgroundSet(state.vibe);
+    const epoch = ++requestEpoch;
     state.loading = true;
     state.query = q;
     state.status = `Searching Audius Full-DSP for "${q}"...`;
@@ -100,7 +129,11 @@
     try {
       const url = `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=AudifyAIDJ&limit=25`;
       const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       const json = await res.json();
+      if (epoch !== requestEpoch) return;
       const rows = Array.isArray(json?.data) ? json.data : [];
       const valid = rows
         .filter((t) => t && t.id && t.is_streamable !== false && Number(t.duration) >= 30)
@@ -125,21 +158,48 @@
         state.status = `Found ${valid.length} authorized background tracks for "${q}".`;
       }
     } catch (err) {
+      if (epoch !== requestEpoch) return;
       state.status = `Search error: ${err?.message || 'Network failure'}`;
     } finally {
-      state.loading = false;
-      renderPanel();
+      if (epoch === requestEpoch) {
+        state.loading = false;
+        renderPanel();
+      }
     }
   }
 
   async function playAt(index) {
+    ensurePlaybackSubscription();
     const pc = window.__audifyPlayback;
-    if (!pc || !state.tracks.length) return;
+    if (!state.tracks.length) {
+      state.isPlaying = false;
+      state.status = 'No background tracks loaded. Pick a vibe or search above.';
+      renderPanel();
+      return;
+    }
+    if (!pc || typeof pc.loadQueue !== 'function') {
+      state.isPlaying = false;
+      state.status = 'Playback engine is unavailable or still initializing. Please try again.';
+      renderPanel();
+      renderBar();
+      return;
+    }
     pauseLegacyYouTube();
     const idx = Math.max(0, Math.min(index, state.tracks.length - 1));
     state.currentIndex = idx;
     state.isPlaying = true;
-    await pc.loadQueue(state.tracks, idx, true);
+    renderPanel();
+    renderBar();
+    try {
+      const ok = await pc.loadQueue(state.tracks, idx, true);
+      if (ok === false) {
+        throw new Error('Could not start background stream.');
+      }
+      state.status = `Playing: ${state.tracks[idx].title} — ${state.tracks[idx].artist}`;
+    } catch (err) {
+      state.isPlaying = false;
+      state.status = `Playback error: ${err?.message || 'Could not start stream.'}`;
+    }
     renderPanel();
     renderBar();
   }
@@ -248,10 +308,17 @@
         const nextMode = btn.getAttribute('data-audify-mode');
         state.mode = nextMode;
         if (nextMode === 'background') {
+          pauseLegacyYouTube();
           state.panelOpen = true;
           if (!state.tracks.length) fetchBackgroundSet(state.vibe);
           else renderPanel();
         } else {
+          try {
+            if (window.__audifyPlayback && typeof window.__audifyPlayback.pause === 'function') {
+              window.__audifyPlayback.pause();
+            }
+          } catch {}
+          state.isPlaying = false;
           state.panelOpen = false;
           renderPanel();
         }
@@ -335,24 +402,45 @@
     });
     document.getElementById('audify-bg-prev').onclick = () => playAt(Math.max(0, state.currentIndex - 1));
     document.getElementById('audify-bg-next').onclick = () => playAt((state.currentIndex + 1) % Math.max(1, state.tracks.length));
-    document.getElementById('audify-bg-toggle').onclick = () => {
+    document.getElementById('audify-bg-toggle').onclick = async () => {
+      ensurePlaybackSubscription();
       const pc = window.__audifyPlayback;
-      if (!pc) return;
-      if (state.isPlaying) {
-        pc.pause();
+      if (!pc) {
         state.isPlaying = false;
+        state.status = 'Playback engine is unavailable or still initializing.';
+        renderPanel();
+        return;
+      }
+      if (state.isPlaying) {
+        try { pc.pause(); } catch {}
+        state.isPlaying = false;
+        renderPanel();
       } else if (pc.queue?.length) {
-        pc.play();
+        pauseLegacyYouTube();
         state.isPlaying = true;
+        renderPanel();
+        try {
+          const ok = await pc.play();
+          if (ok === false) throw new Error('Could not resume playback.');
+        } catch (err) {
+          state.isPlaying = false;
+          state.status = `Playback error: ${err?.message || 'Unable to resume.'}`;
+          renderPanel();
+        }
       } else if (state.tracks.length) {
         playAt(state.currentIndex);
+      } else {
+        state.status = 'No background tracks loaded. Pick a vibe or search above.';
+        renderPanel();
       }
-      renderPanel();
     };
   }
 
   function syncDockState() {
-    const isSplash = !document.querySelector('main button, .deck[data-slot="live"], main[data-paused]');
+    ensurePlaybackSubscription();
+    const path = (window.location?.pathname || '').toLowerCase();
+    const onSongsPage = path === '/songs' || path.startsWith('/songs/');
+    const isSplash = !onSongsPage && !document.querySelector('main button, .deck[data-slot="live"], main[data-paused], [data-open-cat], #btn-play-category-set');
     document.body.classList.toggle('audify-dock-active', !isSplash);
   }
 
@@ -363,28 +451,22 @@
     syncDockState();
     setInterval(syncDockState, 800);
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && state.panelOpen) {
-        state.panelOpen = false;
-        renderPanel();
-      }
+      if (e.key !== 'Escape' || !state.panelOpen) return;
+      const panel = document.getElementById('audify-bg-dj-panel');
+      const myZ = panel ? (parseInt(getComputedStyle(panel).zIndex, 10) || 10050) : 10050;
+      const occluding = [
+        document.querySelector('.audify-google-backdrop'),
+        document.querySelector('.audify-liked-backdrop'),
+        document.querySelector('#audify-eq-overlay.open'),
+        document.querySelector('#audify-artist-explorer:not(.hidden)'),
+      ].filter(Boolean).some((el) => (parseInt(getComputedStyle(el).zIndex, 10) || 0) >= myZ);
+      if (occluding) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      state.panelOpen = false;
+      renderPanel();
     });
-    if (window.__audifyPlayback?.subscribe) {
-      window.__audifyPlayback.subscribe((evt) => {
-        if (!evt || state.mode !== 'background') return;
-        let dirty = false;
-        if (evt.type === 'trackChange' && typeof evt.index === 'number' && evt.index !== state.currentIndex) {
-          state.currentIndex = evt.index;
-          dirty = true;
-        } else if (evt.type === 'state') {
-          const playing = evt.state === 'PLAYING' || evt.state === 'LOADING' || evt.state === 'BUFFERING';
-          if (playing !== state.isPlaying) {
-            state.isPlaying = playing;
-            dirty = true;
-          }
-        }
-        if (dirty && state.panelOpen) renderPanel();
-      });
-    }
+    ensurePlaybackSubscription();
     window.__audifyBgDj = { state, fetchBackgroundSet, searchAudiusBackground, playAt };
   }
 

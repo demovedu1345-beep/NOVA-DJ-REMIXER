@@ -275,7 +275,8 @@ Listen to the audio clip carefully and output STRICT VALID JSON ONLY:
       (Number(metrics.energy_hole_pct) || 0) > 24 ||
       Math.abs(Number(metrics.lufs_jump_db) || 0) > 6.5 ||
       (Number(metrics.beat_drift_ms) || 0) > 28;
-    const score = Number(listener.score_1_to_10) || (gateCheck.passed ? 8 : 5.5);
+    const rawScore = Number(listener.score_1_to_10);
+    const score = Number.isFinite(rawScore) ? rawScore : (gateCheck.passed ? 8 : 5.5);
     const passed = score >= 7 && !metricsBad && gateCheck.passed;
 
     // Step 3: Critic proposes revised recipe when listener score < 7 or any checker gate fails (up to 4 iterations)

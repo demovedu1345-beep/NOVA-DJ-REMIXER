@@ -81,24 +81,25 @@ export function sequenceCrate(tracks, { vibe = 'peak', playMode = 'club' } = {})
 
   // Normalize entry/exit cues per chosen playMode
   return ordered.map((t) => {
-    const dur = Number(t.durationSec) || 210;
-    const curatedEntry = t.hookStartSec ?? t.entrySec;
-    const curatedExit = t.hookEndSec ?? t.exitSec;
+    const dur = Number(t.durationSec ?? t.duration_sec) || 210;
+    const curatedEntry = t.hookStartSec ?? t.entrySec ?? t.entry_sec;
+    const curatedExit = t.hookEndSec ?? t.exitSec ?? t.exit_sec;
+    const playFull = Boolean(t.playFull ?? t.play_full);
 
     if (playMode === 'hooks') {
       const en = t.hookEntry ?? curatedEntry ?? Math.min(Math.round(dur * 0.25), 50);
       const ex = t.hookExit ?? curatedExit ?? Math.min(dur - 4, Math.max(en + 45, Math.round(dur * 0.72)));
-      return { ...t, entrySec: en, exitSec: ex, playFull: false };
+      return { ...t, entrySec: en, exitSec: ex, playFull };
     }
     if (playMode === 'festival') {
       const en = t.clubEntry ?? curatedEntry ?? Math.min(18, Math.round(dur * 0.08));
       const ex = curatedExit ?? Math.min(dur - 4, Math.max(en + 75, Math.round(dur * 0.76)));
-      return { ...t, entrySec: en, exitSec: ex, playFull: false };
+      return { ...t, entrySec: en, exitSec: ex, playFull };
     }
     // Club Mode (Default): full song body with clean intro/outro phrase cues, honoring curated hook offsets
     const en = t.clubEntry ?? curatedEntry ?? Math.min(10, Math.round(dur * 0.04));
     const ex = t.clubExit ?? curatedExit ?? Math.max(en + 60, Math.round(dur - Math.min(26, dur * 0.14)));
-    return { ...t, entrySec: en, exitSec: ex, playFull: false };
+    return { ...t, entrySec: en, exitSec: ex, playFull };
   });
 }
 
@@ -112,7 +113,7 @@ export class NovaOrchestrator {
     this.ytHost = ytHostEl;
     this.onUpdate = onUpdate;
     this.proMixer = new ProMixerEngine();
-    this.ytEngine = ytHostEl ? new YouTubeDeckEngine(ytHostEl, {}) : null;
+    this.ytEngine = ytHostEl ? new YouTubeDeckEngine(ytHostEl, this.#ytCallbacks()) : null;
 
     this.queue = [];
     this.nextIndex = 0;
@@ -138,6 +139,12 @@ export class NovaOrchestrator {
     this.agentMessage = 'NOVA AI DJ STANDING BY';
     this.playedHistory = [];
     this.clockUnsub = null;
+    this.ytSupervisionTimer = null;
+    this._lastClockAudioTime = 0;
+    this._lastClockWallMs = 0;
+    this._lastEmitMs = 0;
+    this._pausedAtAudioTime = null;
+    this.sessionGen = 0;
     this.pendingTransition = null;
     this.pendingEndAt = null;
     this.djActionFeed = [];
@@ -149,6 +156,72 @@ export class NovaOrchestrator {
       window.__novaOrchestrator = this;
       if (!window.__nauxEngine) {
         window.__nauxEngine = this;
+      }
+    }
+  }
+
+  #ytCallbacks() {
+    return {
+      onTrackEnded: (deckId, track) => this.#onYtTrackEnded(deckId, track),
+      onDeckError: (deckId, track, code) => this.#onYtDeckError(deckId, track, code),
+    };
+  }
+
+  #onYtTrackEnded(deckId, _track) {
+    if (!this.running || this.finished || this.paused) return;
+    if (deckId !== this.liveDeckId || this.decks[deckId]?.status !== 'live') return;
+    if (this.crossfading) return;
+    const cueId = deckId === 'A' ? 'B' : 'A';
+    const cueSlot = this.decks[cueId];
+    if (cueSlot?.status === 'ready') {
+      this.triggerTransition('ended');
+    } else if (cueSlot?.status === 'empty' || !cueSlot?.track) {
+      this.#endLastTrack(deckId);
+    } else {
+      // Cue deck still loading: force handoff/skip recovery if it fails
+      const gen = this.sessionGen;
+      const fallbackNext = this.#popNext();
+      if (fallbackNext) {
+        this.#preloadDeck(cueId, fallbackNext, gen).then(() => {
+          if (gen === this.sessionGen && this.running && !this.finished && !this.crossfading && this.decks[cueId]?.status === 'ready') {
+            this.triggerTransition('ended');
+          }
+        }).catch(() => {});
+      } else {
+        this.#endLastTrack(deckId);
+      }
+    }
+  }
+
+  #onYtDeckError(deckId, track, code) {
+    if (!this.running || this.finished) return;
+    const slot = this.decks[deckId];
+    if (!slot || slot.track !== track) return;
+    // Ignore errors while load() / waitForReady() is actively managing initial load
+    if (slot.status === 'loading') return;
+
+    const gen = this.sessionGen;
+    if (deckId === this.liveDeckId && slot.status === 'live' && !this.crossfading) {
+      this.#setAgent(`YT playback error (${code}) on ${track?.title || 'deck'} · advancing`);
+      const cueId = deckId === 'A' ? 'B' : 'A';
+      if (this.decks[cueId]?.status === 'ready') {
+        this.triggerTransition('error');
+      } else {
+        const nxt = this.#popNext();
+        if (nxt) {
+          this.#loadAndStartLive(deckId, nxt, gen);
+        } else {
+          this.#finishSet();
+        }
+      }
+    } else if (deckId !== this.liveDeckId && slot.status === 'ready') {
+      const nxt = this.#popNext();
+      if (nxt) {
+        this.#preloadDeck(deckId, nxt, gen);
+      } else {
+        slot.status = 'empty';
+        slot.track = null;
+        this.#emit();
       }
     }
   }
@@ -167,7 +240,7 @@ export class NovaOrchestrator {
 
   async #ensureYtReady() {
     if (!this.ytEngine && this.ytHost) {
-      this.ytEngine = new YouTubeDeckEngine(this.ytHost, {});
+      this.ytEngine = new YouTubeDeckEngine(this.ytHost, this.#ytCallbacks());
     }
     if (!this.ytEngine) throw new Error('YouTube video player host unavailable.');
     await this.ytEngine.init();
@@ -175,6 +248,7 @@ export class NovaOrchestrator {
 
   async startSet(tracks, { vibe = 'peak', playMode = 'club', recipes = [], ytCrossfadeSec = 5.5 } = {}) {
     this.stop(true);
+    const gen = this.sessionGen;
     const playable = (tracks || []).filter((t) => this.#isPlayableTrack(t));
     if (!playable.length) {
       throw new Error('No playable audio or YouTube video tracks found.');
@@ -204,19 +278,23 @@ export class NovaOrchestrator {
     this.decks.B.status = this.queue[1] ? 'loading' : 'empty';
 
     await this.proMixer.ensureContext();
+    if (gen !== this.sessionGen || !this.running) return;
     if (playable.some((t) => this.#isYtTrack(t))) {
       await this.#ensureYtReady();
+      if (gen !== this.sessionGen || !this.running) return;
     }
 
     const first = this.#popNext();
     if (!first) return;
 
     this.liveDeckId = 'A';
-    await this.#loadAndStartLive('A', first);
+    await this.#loadAndStartLive('A', first, gen);
+    if (gen !== this.sessionGen || !this.running) return;
 
     const second = this.#popNext();
     if (second) {
-      await this.#preloadDeck('B', second);
+      await this.#preloadDeck('B', second, gen);
+      if (gen !== this.sessionGen || !this.running) return;
     }
     this.#syncLiveCutTiming();
     this.#prewarmUpcoming();
@@ -259,10 +337,11 @@ export class NovaOrchestrator {
     return this.queue[this.nextIndex++];
   }
 
-  async #loadAndStartLive(deckId, track) {
+  async #loadAndStartLive(deckId, track, gen = this.sessionGen) {
+    if (gen !== this.sessionGen || !this.running) return;
     const slot = this.decks[deckId];
     slot.track = track;
-    slot.playFull = Boolean(track.playFull);
+    slot.playFull = Boolean(track.playFull ?? track.play_full);
     slot.status = 'loading';
     this.#emit();
 
@@ -270,18 +349,25 @@ export class NovaOrchestrator {
       slot.engine = 'yt';
       try {
         await this.#ensureYtReady();
-        await this.ytEngine.load(deckId, track, 'live', this.playMode);
-        await this.ytEngine.waitForReady(deckId, 7500);
+        if (gen !== this.sessionGen || !this.running) return;
+        const loaded = await this.ytEngine.load(deckId, track, 'live', this.playMode);
+        if (gen !== this.sessionGen || !this.running) return;
+        if (!loaded) throw new Error(`Failed to initiate YouTube load for "${track.title}"`);
+        const readyOk = await this.ytEngine.waitForReady(deckId, 7500);
+        if (gen !== this.sessionGen || !this.running) return;
+        if (!readyOk) throw new Error(`YouTube track "${track.title}" failed or timed out`);
         slot.status = 'live';
         slot.ytVol = 1;
-        slot.duration = track.durationSec || 180;
-        slot.cutAt = slot.playFull ? slot.duration - 2 : (track.exitSec || Math.max(30, slot.duration - 16));
+        slot.duration = track.durationSec || track.duration_sec || 180;
+        const exitVal = track.exitSec ?? track.exit_sec;
+        slot.cutAt = slot.playFull ? slot.duration - 2 : (exitVal ?? Math.max(30, slot.duration - 16));
         this.playedHistory.push(track);
-        this.#setAgent(track.playFull ? 'Playing in full' : 'Dropping straight into the hook');
+        this.#setAgent(slot.playFull ? 'Playing in full' : 'Dropping straight into the hook');
       } catch (err) {
+        if (gen !== this.sessionGen || !this.running) return;
         this.#setAgent(`Skipped YT track ${track.title}: ${err.message}`);
         const fallback = this.#popNext();
-        if (fallback) return this.#loadAndStartLive(deckId, fallback);
+        if (fallback) return this.#loadAndStartLive(deckId, fallback, gen);
         this.#finishSet();
       }
       this.#emit();
@@ -298,28 +384,33 @@ export class NovaOrchestrator {
         gain: 1,
         playMode: this.playMode,
       });
-      const startOffset = slot.playFull ? 0 : (track.entrySec ?? analysis.clubEntry);
+      if (gen !== this.sessionGen || !this.running) return;
+      const startOffset = slot.playFull ? 0 : (track.entrySec ?? track.entry_sec ?? analysis.clubEntry);
       await this.proMixer.playDeck(deckId, { offsetSec: startOffset, rate: 1, gain: 1 });
+      if (gen !== this.sessionGen || !this.running) return;
       this.proMixer.masterBpm = analysis.bpm || 120;
       slot.status = 'live';
       slot.duration = analysis.durationSec;
-      slot.cutAt = slot.playFull ? analysis.durationSec - 1.5 : (track.exitSec ?? analysis.clubExit);
+      const exitVal = track.exitSec ?? track.exit_sec;
+      slot.cutAt = slot.playFull ? analysis.durationSec - 1.5 : (exitVal ?? analysis.clubExit);
       this.playedHistory.push(track);
       const stemTag = analysis.stems_available ? 'STEMS ON' : 'EQ ISOLATOR';
       this.#setAgent(`LIVE · ${analysis.bpm} BPM · ${analysis.camelot || 'KEY'} · ${stemTag}`);
     } catch (err) {
+      if (gen !== this.sessionGen || !this.running) return;
       this.#setAgent(`Skipped ${track.title}: ${err.message}`);
       const fallback = this.#popNext();
-      if (fallback) return this.#loadAndStartLive(deckId, fallback);
+      if (fallback) return this.#loadAndStartLive(deckId, fallback, gen);
       this.#finishSet();
     }
     this.#emit();
   }
 
-  async #preloadDeck(deckId, track) {
+  async #preloadDeck(deckId, track, gen = this.sessionGen) {
+    if (gen !== this.sessionGen || !this.running) return;
     const slot = this.decks[deckId];
     slot.track = track;
-    slot.playFull = Boolean(track.playFull);
+    slot.playFull = Boolean(track.playFull ?? track.play_full);
     slot.status = 'loading';
     this.#emit();
 
@@ -327,16 +418,23 @@ export class NovaOrchestrator {
       slot.engine = 'yt';
       try {
         await this.#ensureYtReady();
-        await this.ytEngine.load(deckId, track, 'preload', this.playMode);
-        await this.ytEngine.waitForReady(deckId, 7500);
+        if (gen !== this.sessionGen || !this.running) return;
+        const loaded = await this.ytEngine.load(deckId, track, 'preload', this.playMode);
+        if (gen !== this.sessionGen || !this.running) return;
+        if (!loaded) throw new Error(`Failed to initiate YouTube preload for "${track.title}"`);
+        const readyOk = await this.ytEngine.waitForReady(deckId, 7500);
+        if (gen !== this.sessionGen || !this.running) return;
+        if (!readyOk) throw new Error(`YouTube preload "${track.title}" failed or timed out`);
         slot.status = 'ready';
         slot.ytVol = 0;
-        slot.duration = track.durationSec || 180;
-        slot.cutAt = slot.playFull ? slot.duration - 2 : (track.exitSec || Math.max(30, slot.duration - 16));
+        slot.duration = track.durationSec || track.duration_sec || 180;
+        const exitVal = track.exitSec ?? track.exit_sec;
+        slot.cutAt = slot.playFull ? slot.duration - 2 : (exitVal ?? Math.max(30, slot.duration - 16));
       } catch (err) {
+        if (gen !== this.sessionGen || !this.running) return;
         this.#setAgent(`Couldn't preload YT ${track.title}: ${err.message}`);
         const nxt = this.#popNext();
-        if (nxt) return this.#preloadDeck(deckId, nxt);
+        if (nxt) return this.#preloadDeck(deckId, nxt, gen);
         slot.status = 'empty';
         slot.track = null;
       }
@@ -356,17 +454,20 @@ export class NovaOrchestrator {
         gain: 0,
         playMode: this.playMode,
       });
+      if (gen !== this.sessionGen || !this.running) return;
       slot.status = 'ready';
       slot.duration = analysis.durationSec;
-      slot.cutAt = slot.playFull ? analysis.durationSec - 1.5 : (track.exitSec ?? analysis.clubExit);
+      const exitVal = track.exitSec ?? track.exit_sec;
+      slot.cutAt = slot.playFull ? analysis.durationSec - 1.5 : (exitVal ?? analysis.clubExit);
       this.transitionPlan = this.proMixer.planTransition(this.liveDeckId, deckId, {
         vibe: this.vibe,
         playMode: this.playMode,
       });
     } catch (err) {
+      if (gen !== this.sessionGen || !this.running) return;
       this.#setAgent(`Couldn't load ${track.title}: ${err.message}`);
       const nxt = this.#popNext();
-      if (nxt) return this.#preloadDeck(deckId, nxt);
+      if (nxt) return this.#preloadDeck(deckId, nxt, gen);
       slot.status = 'empty';
       slot.track = null;
     }
@@ -378,7 +479,33 @@ export class NovaOrchestrator {
       this.clockUnsub();
       this.clockUnsub = null;
     }
-    this.clockUnsub = this.proMixer.addClockListener((audioTime) => this.#onAudioClock(audioTime));
+    if (this.ytSupervisionTimer) {
+      clearInterval(this.ytSupervisionTimer);
+      this.ytSupervisionTimer = null;
+    }
+    this._lastClockAudioTime = this.proMixer.ctx?.currentTime ?? 0;
+    this._lastClockWallMs = performance.now();
+    this.clockUnsub = this.proMixer.addClockListener((audioTime) => {
+      this._lastClockAudioTime = audioTime;
+      this._lastClockWallMs = performance.now();
+      this.#onAudioClock(audioTime);
+    });
+    // Fallback supervision interval keeps YouTube timers/transitions alive when AudioContext is suspended or tab is hidden
+    this.ytSupervisionTimer = setInterval(() => {
+      if (!this.running || this.finished || this.paused) return;
+      const nowMs = performance.now();
+      if (nowMs - this._lastClockWallMs < 180) return;
+      const liveSlot = this.decks[this.liveDeckId];
+      const hasYtActivity = liveSlot?.engine === 'yt' || Boolean(this.pendingTransition?.ytFade) || Boolean(this.pendingEndYtId);
+      if (!hasYtActivity && this.proMixer.ctx?.state === 'running') return;
+      const dtSec = (nowMs - this._lastClockWallMs) / 1000;
+      const syntheticAudioTime = (this.proMixer.ctx?.state === 'running')
+        ? this.proMixer.ctx.currentTime
+        : (this._lastClockAudioTime + dtSec);
+      this._lastClockAudioTime = syntheticAudioTime;
+      this._lastClockWallMs = nowMs;
+      this.#onAudioClock(syntheticAudioTime);
+    }, 200);
   }
 
   #waitUntilAudioTime(targetCtxTime) {
@@ -505,6 +632,7 @@ export class NovaOrchestrator {
       const beatSec = 60 / Math.max(55, bpm);
       const barSec = beatSec * 4;
       const currentBar = Math.floor(liveSlot.position / barSec);
+      const beatInBar = Math.floor(liveSlot.position / beatSec) % 4;
       const barIn16 = currentBar % 16;
       const barIn8 = currentBar % 8;
       const timeUntilCut = (liveSlot.cutAt || 180) - liveSlot.position;
@@ -516,18 +644,20 @@ export class NovaOrchestrator {
           : /hip hop|trap/i.test(genre) ? 'trap' : 'house';
 
         // 1. Bar 14: Riser sweep build leading into the 16-bar section drop
-        const riserKey = `${liveSlot.track?.id}_bar${currentBar}_riser`;
+        const phrase16Idx = Math.floor(currentBar / 16);
+        const riserKey = `${liveSlot.track?.id}_p${phrase16Idx}_riser`;
         if (barIn16 === 14 && !this.phraseFillDoneTrackIds.has(riserKey)) {
           this.phraseFillDoneTrackIds.add(riserKey);
           this.proMixer.triggerRiserBuild(liveId, { durationBeats: 8, addImpactOnDrop: true });
           this.#setAgent(`[AUTONOMOUS DJ] 8-BEAT RISER BUILD INTO DROP`);
         }
 
-        // 2. Bar 15 beat 4 / Bar 7 beat 4: Sub-cut & drop slam
+        // 2. Bar 15 beat 4 / Bar 7 beat 4: Sub-cut & drop slam (avoid double impact if bar 14 riser already scheduled drop impact)
         const subCutKey = `${liveSlot.track?.id}_bar${currentBar}_subcut`;
-        if ((barIn16 === 15 || (barIn16 === 7 && this.vibe === 'bangers')) && !this.phraseFillDoneTrackIds.has(subCutKey)) {
+        if ((barIn16 === 15 || (barIn16 === 7 && this.vibe === 'bangers')) && beatInBar === 3 && !this.phraseFillDoneTrackIds.has(subCutKey)) {
           this.phraseFillDoneTrackIds.add(subCutKey);
-          this.proMixer.triggerSubCutSlam(liveId, { durationBeats: 1, addImpact: true });
+          const riserAlreadyScheduled = barIn16 === 15 && this.phraseFillDoneTrackIds.has(riserKey);
+          this.proMixer.triggerSubCutSlam(liveId, { durationBeats: 1, addImpact: !riserAlreadyScheduled });
           this.#setAgent(`[AUTONOMOUS DJ] SUB-CUT & DOWNBEAT SLAM`);
         }
 
@@ -571,8 +701,19 @@ export class NovaOrchestrator {
       const startMixAt = hasPlannedOut ? liveSlot.mixOutSec : (liveSlot.cutAt - transSec - 0.35);
       const timeUntilMix = startMixAt - liveSlot.position;
 
-      if ((cueSlot.status === 'ready' || (cueSlot.status === 'loading' && timeUntilMix <= 1.5)) && timeUntilMix <= 0.15 && timeUntilMix > -6) {
+      if (cueSlot.status === 'ready' && timeUntilMix <= 0.15) {
         this.triggerTransition('auto');
+      } else if (cueSlot.status === 'loading' && timeUntilMix <= 0.15 && liveSlot.position >= liveSlot.cutAt + 1.5) {
+        // Incoming track stalled past cut window: escape stall by trying next queued track or ending cleanly
+        const gen = this.sessionGen;
+        const nxt = this.#popNext();
+        if (nxt) {
+          this.#preloadDeck(cueId, nxt, gen);
+        } else {
+          cueSlot.status = 'empty';
+          cueSlot.track = null;
+          this.#endLastTrack(liveId);
+        }
       } else if (cueSlot.status === 'empty' && (liveSlot.cutAt - liveSlot.position) <= 3) {
         this.#endLastTrack(liveId);
       } else if (cueSlot.track && timeUntilMix <= 10 && timeUntilMix > 0.15) {
@@ -585,10 +726,15 @@ export class NovaOrchestrator {
       const pct = Math.round(topActive.progress01 * 100);
       this.#setAgent(`[LIVE MOVE] ${topActive.label} (${pct}%) · ${topActive.detail || ''}`);
     }
-    this.#emit();
+    const nowMs = performance.now();
+    if (nowMs - this._lastEmitMs >= 75) {
+      this._lastEmitMs = nowMs;
+      this.#emit();
+    }
   }
 
-  async #completeTransition() {
+  async #completeTransition(gen = this.sessionGen) {
+    if (gen !== this.sessionGen || !this.running) return;
     const pending = this.pendingTransition;
     if (!pending) return;
     this.pendingTransition = null;
@@ -640,7 +786,8 @@ export class NovaOrchestrator {
     const upcoming = this.#popNext();
     if (upcoming) {
       this.#setAgent(`LIVE · ${inSlot?.track?.title?.toUpperCase() || 'DECK'} · NEXT: ${upcoming.title.toUpperCase()}`);
-      await this.#preloadDeck(outId, upcoming);
+      await this.#preloadDeck(outId, upcoming, gen);
+      if (gen !== this.sessionGen || !this.running) return;
       this.#syncLiveCutTiming();
       this.#prewarmUpcoming();
     } else if (inSlot?.track) {
@@ -652,6 +799,7 @@ export class NovaOrchestrator {
 
   async triggerTransition(reason = 'manual', styleOverride = null) {
     if (!this.running || this.crossfading || this.finished) return;
+    const gen = this.sessionGen;
     const outId = this.liveDeckId;
     const inId = outId === 'A' ? 'B' : 'A';
     const outSlot = this.decks[outId];
@@ -682,12 +830,30 @@ export class NovaOrchestrator {
         this.#setAgent(`Mixing into ${inSlot.track.title}`);
         this.#emit();
         if (inSlot.engine === 'yt') {
-          await this.ytEngine.playPreloaded(inId);
+          const ok = await this.ytEngine.playPreloaded(inId);
+          if (gen !== this.sessionGen || !this.running) return;
+          if (!ok) {
+            this.crossfading = false;
+            this.#setAgent(`Incoming YT track ${inSlot.track.title} failed to start · skipping`);
+            const nxt = this.#popNext();
+            if (nxt) {
+              await this.#preloadDeck(inId, nxt, gen);
+            } else {
+              inSlot.status = 'empty';
+              inSlot.track = null;
+              if (reason === 'skip' || reason === 'ended' || reason === 'error') {
+                this.#endLastTrack(outId);
+              }
+            }
+            this.#emit();
+            return;
+          }
           this.ytEngine.setVolume(inId, 0);
         } else {
-          await this.proMixer.playDeck(inId, { offsetSec: inSlot.track.entrySec || 0, rate: 1, gain: 0.001 });
+          await this.proMixer.playDeck(inId, { offsetSec: inSlot.track.entrySec ?? inSlot.track.entry_sec ?? 0, rate: 1, gain: 0.001 });
+          if (gen !== this.sessionGen || !this.running) return;
         }
-        const startAt = this.proMixer.ctx.currentTime + 0.05;
+        const startAt = (this.proMixer.ctx?.currentTime ?? this._lastClockAudioTime ?? 0) + 0.05;
         const endAt = startAt + durSec;
         if (outSlot.engine === 'dsp') {
           this.proMixer.scheduleDeckStopAt(outId, endAt + 0.06);
@@ -790,13 +956,18 @@ export class NovaOrchestrator {
   #endLastTrack(liveId) {
     if (this.pendingEndAt !== null) return;
     this.crossfading = true;
-    const now = this.proMixer.ctx.currentTime;
+    const now = this.proMixer.ctx?.currentTime ?? this._lastClockAudioTime ?? 0;
     const fadeEnd = now + 2.5;
     if (this.decks[liveId]?.engine === 'yt') {
       this.pendingEndYtId = liveId;
     } else {
       this.pendingEndYtId = null;
-      this.proMixer.decks[liveId]?.strip.deckVolume.gain.linearRampToValueAtTime(0.0001, fadeEnd);
+      const volGain = this.proMixer.decks[liveId]?.strip?.deckVolume?.gain;
+      if (volGain) {
+        volGain.cancelScheduledValues(now);
+        volGain.setValueAtTime(Math.max(0.0001, volGain.value || 1), now);
+        volGain.linearRampToValueAtTime(0.0001, fadeEnd);
+      }
       this.proMixer.scheduleDeckStopAt(liveId, fadeEnd + 0.05);
     }
     this.pendingEndAt = fadeEnd + 0.08;
@@ -813,39 +984,67 @@ export class NovaOrchestrator {
       this.clockUnsub();
       this.clockUnsub = null;
     }
+    if (this.ytSupervisionTimer) {
+      clearInterval(this.ytSupervisionTimer);
+      this.ytSupervisionTimer = null;
+    }
     this.#setAgent('SET COMPLETE · READY FOR ANOTHER ROUND');
     this.#emit();
   }
 
   async togglePause() {
-    if (!this.running || this.finished || this.crossfading) return;
-    this.paused = !this.paused;
-    const isYt = this.decks[this.liveDeckId]?.engine === 'yt';
-    if (this.paused) {
-      if (isYt) this.ytEngine?.pause(this.liveDeckId);
-      else await this.proMixer.pauseDeck(this.liveDeckId);
-    } else {
-      if (isYt) this.ytEngine?.resume(this.liveDeckId);
-      else await this.proMixer.resumeDeck(this.liveDeckId);
-    }
-    this.#emit();
+    if (!this.running || this.finished) return;
+    if (this.paused) return this.resume();
+    return this.pause();
   }
 
   async pause() {
     if (!this.running || this.finished || this.paused) return;
     this.paused = true;
-    const isYt = this.decks[this.liveDeckId]?.engine === 'yt';
-    if (isYt) this.ytEngine?.pause(this.liveDeckId);
-    else await this.proMixer.pauseDeck(this.liveDeckId);
+    this._pausedAtAudioTime = this.proMixer.ctx?.currentTime ?? this._lastClockAudioTime ?? 0;
+    for (const id of ['A', 'B']) {
+      const slot = this.decks[id];
+      if (!slot?.track) continue;
+      if (slot.engine === 'yt') {
+        if (slot.status === 'live' || this.crossfading) {
+          this.ytEngine?.pause(id);
+        }
+      } else if (this.proMixer.decks[id]?.playing) {
+        await this.proMixer.pauseDeck(id);
+      }
+    }
     this.#emit();
   }
 
   async resume() {
     if (!this.running || this.finished || !this.paused) return;
     this.paused = false;
-    const isYt = this.decks[this.liveDeckId]?.engine === 'yt';
-    if (isYt) this.ytEngine?.resume(this.liveDeckId);
-    else await this.proMixer.resumeDeck(this.liveDeckId);
+    const now = this.proMixer.ctx?.currentTime ?? this._lastClockAudioTime ?? 0;
+    if (this._pausedAtAudioTime !== null) {
+      const pauseDelta = Math.max(0, now - this._pausedAtAudioTime);
+      this._pausedAtAudioTime = null;
+      if (this.pendingTransition) {
+        this.pendingTransition.endAt += pauseDelta;
+        if (this.pendingTransition.ytFade) {
+          this.pendingTransition.ytFade.startAt += pauseDelta;
+          this.pendingTransition.ytFade.endAt += pauseDelta;
+        }
+      }
+      if (this.pendingEndAt !== null) {
+        this.pendingEndAt += pauseDelta;
+      }
+    }
+    for (const id of ['A', 'B']) {
+      const slot = this.decks[id];
+      if (!slot?.track) continue;
+      const shouldResume = id === this.liveDeckId || (this.crossfading && (slot.status === 'live' || id === this.pendingTransition?.inId || id === this.pendingTransition?.outId));
+      if (!shouldResume) continue;
+      if (slot.engine === 'yt') {
+        this.ytEngine?.resume(id);
+      } else {
+        await this.proMixer.resumeDeck(id);
+      }
+    }
     this.#emit();
   }
 
@@ -1015,15 +1214,21 @@ export class NovaOrchestrator {
   }
 
   stop(silent = false) {
+    this.sessionGen += 1;
     this.running = false;
     this.paused = false;
     this.crossfading = false;
     this.previewActive = false;
     this.pendingTransition = null;
     this.pendingEndAt = null;
+    this._pausedAtAudioTime = null;
     if (this.clockUnsub) {
       this.clockUnsub();
       this.clockUnsub = null;
+    }
+    if (this.ytSupervisionTimer) {
+      clearInterval(this.ytSupervisionTimer);
+      this.ytSupervisionTimer = null;
     }
     this.proMixer.stopDeck('A');
     this.proMixer.stopDeck('B');

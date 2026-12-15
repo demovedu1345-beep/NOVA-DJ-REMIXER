@@ -60,16 +60,22 @@ export default async function handler(req, res) {
     subcategories: a.subcategories || [],
     songsCount: a.songsCount || (a.songs || []).length,
     popularTracks: (a.songs || []).slice(0, 5).map(s => ({
+      id: s.id,
       title: s.title,
       artist: s.artist,
       durationSec: s.durationSec,
       entrySec: s.entrySec,
       exitSec: s.exitSec,
-      videoId: s.videoId
+      videoId: s.videoId,
+      youtube_ids: Array.isArray(s.youtube_ids) && s.youtube_ids.length ? s.youtube_ids : (s.videoId ? [s.videoId] : []),
+      bpm: s.bpm ?? null,
+      energy: s.energy ?? null,
     }))
   }));
 
-  const subcategories = lang === 'english' ? ENGLISH_ARTIST_SUBCATEGORIES : HINDI_ARTIST_SUBCATEGORIES;
+  const subcategories = lang === 'all'
+    ? [...new Map([...HINDI_ARTIST_SUBCATEGORIES, ...ENGLISH_ARTIST_SUBCATEGORIES].map(c => [c.id, c])).values()]
+    : (lang === 'english' ? ENGLISH_ARTIST_SUBCATEGORIES : HINDI_ARTIST_SUBCATEGORIES);
 
   return sendJson(res, 200, {
     lang,

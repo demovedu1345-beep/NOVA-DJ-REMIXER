@@ -8,11 +8,11 @@ export const CATEGORY_ALIAS_MAP = {
   '90s-pop': 'english-pop',
   '2000s-pop': 'english-pop',
   '2010s-pop': 'english-pop',
-  'rock': 'english-hiphop',
+  'rock': 'english-rock',
   'hip-hop': 'english-hiphop',
-  'rnb': 'english-love',
+  'rnb': 'english-rnb',
   'dance-edm': 'english-edm',
-  'chill': 'english-love',
+  'chill': 'english-chill',
   'workout': 'punjabi-gym',
   'love-songs': 'hindi-romantic',
   'breakup-songs': 'punjabi-sad',
@@ -138,11 +138,11 @@ export const YOUTUBE_CATALOG_CONFIG = {
         buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-pop'], '90s-pop', '90s Pop'),
         buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-pop'], '2000s-pop', '2000s Pop'),
         buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-pop'], '2010s-pop', '2010s Pop'),
-        buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-edm'], 'rock', 'Rock Anthems'),
+        buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-rock'], 'rock', 'Rock Anthems'),
         buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-hiphop'], 'hip-hop', 'Hip-Hop Hits'),
-        buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-hiphop'], 'rnb', 'R&B / Soul'),
+        buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-rnb'], 'rnb', 'R&B / Soul'),
         buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-edm'], 'dance-edm', 'Dance & EDM'),
-        buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-love'], 'chill', 'Chill Vibes'),
+        buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-chill'], 'chill', 'Chill Vibes'),
         buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-edm'], 'workout', 'Workout Hits'),
         buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-love'], 'love-songs', 'Love Songs'),
         buildCategoryFromCurated(CURATED_CATEGORIES_DB['english-love'], 'breakup-songs', 'Breakup Songs'),
@@ -203,26 +203,40 @@ export function findCatalogCategory(langId, categoryId) {
  * or the default 25% fallback with 30-45s highlight window.
  */
 export function computeTrackHookOffsets(track, categoryConfig = null) {
-  const dur = Number(track.durationSec) || 210;
+  const dur = Math.max(1, Number(track.durationSec) || 210);
   const vid = track.videoId || String(track.id || '').replace(/^yt-/, '');
   const custom = categoryConfig?.trackOffsets?.[vid] || track.hookOffsets;
 
+  if (dur <= 12) {
+    return {
+      hookStartSec: 0,
+      hookDurationSec: dur,
+      hookEndSec: dur,
+    };
+  }
+
   if (custom && Number.isFinite(custom.startSec)) {
-    const startSec = Math.max(0, Math.min(dur - 15, custom.startSec));
-    const durationSec = Math.max(25, Math.min(50, custom.durationSec || 35));
+    const startSec = Math.max(0, Math.min(Math.max(0, dur - 15), custom.startSec));
+    const maxDur = Math.max(1, dur - startSec);
+    const durationSec = Math.max(Math.min(25, maxDur), Math.min(50, custom.durationSec || 35, maxDur));
+    const endBound = dur - 2 > startSec ? dur - 2 : dur;
+    const hookEndSec = Math.max(startSec + 1, Math.min(endBound, startSec + durationSec));
     return {
       hookStartSec: startSec,
-      hookDurationSec: durationSec,
-      hookEndSec: Math.min(dur - 2, startSec + durationSec),
+      hookDurationSec: hookEndSec - startSec,
+      hookEndSec,
     };
   }
 
   const ratio = categoryConfig?.defaultHookRatio ?? 0.25;
-  const startSec = Math.max(10, Math.min(Math.round(dur * ratio), Math.max(10, dur - 45)));
+  const maxStart = Math.max(0, dur - Math.min(45, Math.floor(dur * 0.5)));
+  const startSec = Math.max(dur > 25 ? 10 : 0, Math.min(Math.round(dur * ratio), maxStart));
   const durationSec = Math.max(30, Math.min(45, categoryConfig?.defaultHookDurationSec ?? 35));
+  const endBound = dur - 2 > startSec ? dur - 2 : dur;
+  const hookEndSec = Math.max(startSec + 1, Math.min(endBound, startSec + durationSec));
   return {
     hookStartSec: startSec,
-    hookDurationSec: durationSec,
-    hookEndSec: Math.min(dur - 2, startSec + durationSec),
+    hookDurationSec: hookEndSec - startSec,
+    hookEndSec,
   };
 }

@@ -41,7 +41,9 @@
 
     let lastStart = -1;
     let lastEnd = -1;
+    let lastViewH = -1;
     let rafId = null;
+    let ro = null;
 
     function update() {
       rafId = null;
@@ -49,9 +51,10 @@
       const viewH = container.clientHeight || 480;
       const start = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
       const end = Math.min(list.length, Math.ceil((scrollTop + viewH) / rowHeight) + overscan);
-      if (start === lastStart && end === lastEnd) return;
+      if (start === lastStart && end === lastEnd && viewH === lastViewH) return;
       lastStart = start;
       lastEnd = end;
+      lastViewH = viewH;
 
       viewport.style.transform = `translate3d(0, ${start * rowHeight}px, 0)`;
       const frag = document.createDocumentFragment();
@@ -72,11 +75,24 @@
     }
 
     container.addEventListener('scroll', onScroll, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        onScroll();
+      });
+      ro.observe(container);
+    }
     update();
 
     return () => {
       container.removeEventListener('scroll', onScroll);
-      if (rafId) cancelAnimationFrame(rafId);
+      if (ro) {
+        try { ro.disconnect(); } catch {}
+        ro = null;
+      }
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
     };
   }
 

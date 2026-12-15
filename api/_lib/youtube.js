@@ -125,7 +125,7 @@ export function makeTrack({
 }) {
   const { title, artist } = cleanTrackMetadata(rawTitle, channelTitle);
   const rawDur = Number(durationSec) || 0;
-  const safeDur = rawDur >= 20 && rawDur <= 3600 ? rawDur : 210;
+  const safeDur = rawDur > 0 ? Math.max(20, Math.min(3600, rawDur)) : 210;
   const hook = computeTrackHookOffsets({ videoId, durationSec: safeDur, hookOffsets }, categoryConfig);
   const defaultEntry = hook.hookStartSec;
   const defaultExit = hook.hookEndSec;
@@ -302,7 +302,7 @@ export async function searchYouTubeTracks(query, apiKey, limit = 25, options = {
   return results;
 }
 
-export async function fetchYouTubePlaylistTracks(playlistId, apiKey, maxItems = 150) {
+export async function fetchYouTubePlaylistTracks(playlistId, apiKey, maxItems = 150, options = {}) {
   let playlistMeta = { title: 'YouTube Playlist', channel: 'YouTube', artwork: '' };
   try {
     const metaResp = await fetchYtJson(
@@ -362,6 +362,8 @@ export async function fetchYouTubePlaylistTracks(playlistId, apiKey, maxItems = 
         channelTitle: item.snippet?.channelTitle,
         durationSec: parseIsoDuration(details?.contentDetails?.duration || ''),
         artwork: thumbs.maxres?.url || thumbs.high?.url || thumbs.medium?.url || thumbs.default?.url,
+        hookOffsets: options.trackOffsets?.[videoId] || null,
+        categoryConfig: options,
       });
     })
     .filter(Boolean);
@@ -466,7 +468,7 @@ const CURATED_YT_CATALOG = [
   { videoId: 'dQw4w9WgXcQ', rawTitle: 'Rick Astley - Never Gonna Give You Up', channelTitle: 'Rick Astley', durationSec: 212, genre: 'english 90s pop' },
   { videoId: '9bZkp7q19f0', rawTitle: 'PSY - GANGNAM STYLE', channelTitle: 'officialpsy', durationSec: 252, genre: 'kpop dance' },
   { videoId: 'CevxZvSJLk8', rawTitle: 'Katy Perry - Roar', channelTitle: 'Katy Perry', durationSec: 223, genre: 'english pop' },
-  { videoId: 'LsoLEjrDogU', rawTitle: "Bruno Mars - That's What I Like", channelTitle: 'Bruno Mars', durationSec: 210, genre: 'english rnb' },
+  { videoId: 'PMivT7MJ41M', rawTitle: "Bruno Mars - That's What I Like", channelTitle: 'Bruno Mars', durationSec: 210, genre: 'english rnb' },
   { videoId: '09R8_2nJtjg', rawTitle: 'Maroon 5 - Sugar', channelTitle: 'Maroon 5', durationSec: 301, genre: 'english pop' },
   { videoId: '2Vv-BfVoq4g', rawTitle: 'Ed Sheeran - Perfect', channelTitle: 'Ed Sheeran', durationSec: 263, genre: 'english love songs' },
   { videoId: 'YQHsXMglC9A', rawTitle: 'Adele - Hello', channelTitle: 'Adele', durationSec: 367, genre: 'english breakup songs' },
@@ -475,28 +477,28 @@ const CURATED_YT_CATALOG = [
   { videoId: '1w7OgIMMRc4', rawTitle: 'Guns N Roses - Sweet Child O Mine', channelTitle: 'Guns N Roses', durationSec: 302, genre: 'rock' },
 
   // Bollywood / Hindi
-  { videoId: 'Umhl_GQ76o4', rawTitle: 'Arijit Singh - Tum Hi Ho', channelTitle: 'T-Series', durationSec: 262, genre: 'bollywood love romantic' },
+  { videoId: 'Umqb9KENgmk', rawTitle: 'Arijit Singh - Tum Hi Ho', channelTitle: 'T-Series', durationSec: 262, genre: 'bollywood love romantic' },
   { videoId: 'BddP6PYo2gs', rawTitle: 'Arijit Singh - Kesariya', channelTitle: 'Sony Music India', durationSec: 268, genre: 'bollywood love latest' },
-  { videoId: 'V7LwfY5U5WI', rawTitle: 'Arijit Singh, Shilpa Rao - Chaleya', channelTitle: 'T-Series', durationSec: 200, genre: 'bollywood romantic latest' },
-  { videoId: '7PCkvCPvDXk', rawTitle: 'Badshah, Payal Dev - Genda Phool', channelTitle: 'Sony Music India', durationSec: 191, genre: 'bollywood party dance' },
-  { videoId: 'vX2cDW8LUWk', rawTitle: 'Badshah, Akanksha Sharma - Jugnu', channelTitle: 'Badshah', durationSec: 230, genre: 'bollywood party dance' },
-  { videoId: '0I4nC4G_2Wc', rawTitle: 'Shreya Ghoshal - Deewani Mastani', channelTitle: 'Eros Now Music', durationSec: 340, genre: 'bollywood romantic' },
-  { videoId: 'JFcgOboQZ08', rawTitle: 'KK - Aankhon Mein Teri', channelTitle: 'T-Series', durationSec: 244, genre: 'bollywood 2000s love' },
-  { videoId: '6k8CPUkKK4c', rawTitle: 'Kumar Sanu, Alka Yagnik - Chura Ke Dil Mera', channelTitle: 'Venus', durationSec: 320, genre: '90s bollywood' },
-  { videoId: 'a4z6lOtxxVU', rawTitle: 'Sonu Nigam - Kal Ho Naa Ho', channelTitle: 'Sony Music India', durationSec: 321, genre: 'bollywood sad emotional' },
-  { videoId: 'kJl0a_eD1w0', rawTitle: 'Neha Kakkar - O Saki Saki', channelTitle: 'T-Series', durationSec: 192, genre: 'bollywood party workout' },
+  { videoId: 'wr9M-CoxP7A', rawTitle: 'Arijit Singh, Shilpa Rao - Chaleya', channelTitle: 'T-Series', durationSec: 221, genre: 'bollywood romantic latest' },
+  { videoId: 'SD4Z8dlZPd8', rawTitle: 'Badshah, Payal Dev - Genda Phool', channelTitle: 'Sony Music India', durationSec: 174, genre: 'bollywood party dance' },
+  { videoId: 'ksY3wb4vtlA', rawTitle: 'Badshah, Akanksha Sharma - Jugnu', channelTitle: 'Badshah', durationSec: 215, genre: 'bollywood party dance' },
+  { videoId: '4whc8stLm8o', rawTitle: 'Shreya Ghoshal - Deewani Mastani', channelTitle: 'Sony Music India', durationSec: 340, genre: 'bollywood romantic' },
+  { videoId: 'dnND99uRz5o', rawTitle: 'KK - Haan Tu Hain', channelTitle: 'Sony Music India', durationSec: 325, genre: 'bollywood 2000s love' },
+  { videoId: 'Yqj1_V90KJo', rawTitle: 'Kumar Sanu, Alka Yagnik - Chura Ke Dil Mera', channelTitle: 'Venus', durationSec: 280, genre: '90s bollywood' },
+  { videoId: 'g0eO74UmRBs', rawTitle: 'Sonu Nigam - Kal Ho Naa Ho', channelTitle: 'Sony Music India', durationSec: 280, genre: 'bollywood sad emotional' },
+  { videoId: '_uUdJalMaF8', rawTitle: 'Neha Kakkar - O Saki Saki', channelTitle: 'T-Series', durationSec: 205, genre: 'bollywood party workout' },
 
   // Punjabi
-  { videoId: 'VAdGW7QDJUI', rawTitle: 'Diljit Dosanjh - Lover', channelTitle: 'Diljit Dosanjh', durationSec: 201, genre: 'punjabi romantic latest' },
-  { videoId: 'cl0a3i2wFzA', rawTitle: 'Karan Aujla - Softly', channelTitle: 'Karan Aujla', durationSec: 156, genre: 'punjabi bhangra latest' },
-  { videoId: 'm4r_bN9zQoY', rawTitle: 'AP Dhillon, Gurinder Gill - Brown Munde', channelTitle: 'Run-Up Records', durationSec: 268, genre: 'punjabi hiphop' },
-  { videoId: 'dCmp56tSSmA', rawTitle: 'Sidhu Moose Wala - 295', channelTitle: 'Sidhu Moose Wala', durationSec: 270, genre: 'punjabi hiphop' },
-  { videoId: '1OAMcGwHkPQ', rawTitle: 'Shubh - No Love', channelTitle: 'SHUBH', durationSec: 170, genre: 'punjabi sad heartbreak' },
+  { videoId: 'mH_LFkWxpI0', rawTitle: 'Diljit Dosanjh - Lover', channelTitle: 'Diljit Dosanjh', durationSec: 201, genre: 'punjabi romantic latest' },
+  { videoId: 'cWMxCE2HTag', rawTitle: 'Karan Aujla - Softly', channelTitle: 'Karan Aujla', durationSec: 171, genre: 'punjabi bhangra latest' },
+  { videoId: 'VNs_cCtdbPc', rawTitle: 'AP Dhillon, Gurinder Gill - Brown Munde', channelTitle: 'Run-Up Records', durationSec: 268, genre: 'punjabi hiphop' },
+  { videoId: 'n_FCrCQ6-bA', rawTitle: 'Sidhu Moose Wala - 295', channelTitle: 'Sidhu Moose Wala', durationSec: 273, genre: 'punjabi hiphop' },
+  { videoId: '6RrEQJNZwPQ', rawTitle: 'Shubh - No Love', channelTitle: 'SHUBH', durationSec: 171, genre: 'punjabi sad heartbreak' },
 
   // Tamil & Telugu
-  { videoId: 'KUN5Uf9mObQ', rawTitle: 'Anirudh - Arabic Kuthu (Halamithi Habibo)', channelTitle: 'Sun TV', durationSec: 280, genre: 'tamil kuthu mass' },
-  { videoId: 'vxjT81b-w4A', rawTitle: 'Anirudh - Vaathi Coming', channelTitle: 'Sony Music South', durationSec: 230, genre: 'tamil mass kuthu' },
-  { videoId: 'OsU0CGZoV8E', rawTitle: 'Rahul Sipligunj, Kaala Bhairava - Naatu Naatu', channelTitle: 'Lahari Music', durationSec: 275, genre: 'telugu mass party' },
+  { videoId: 'KUN5Uf9mObQ', rawTitle: 'Anirudh - Arabic Kuthu (Halamithi Habibo)', channelTitle: 'Sun TV', durationSec: 223, genre: 'tamil kuthu mass' },
+  { videoId: 'fRD_3vJagxk', rawTitle: 'Anirudh - Vaathi Coming', channelTitle: 'Sony Music South', durationSec: 238, genre: 'tamil mass kuthu' },
+  { videoId: '79IEesucPo8', rawTitle: 'Rahul Sipligunj, Kaala Bhairava - Naatu Naatu', channelTitle: 'T-Series Telugu', durationSec: 202, genre: 'telugu mass party' },
   { videoId: '2mDCVzruYzQ', rawTitle: 'Armaan Malik - Butta Bomma', channelTitle: 'Aditya Music', durationSec: 198, genre: 'telugu romantic melodies' },
 ];
 
@@ -586,7 +588,7 @@ export async function searchYouTubePublic(query, limit = 25, options = {}) {
   return getCuratedYouTubeFallback(query, limit, options);
 }
 
-export async function fetchYouTubePlaylistPublic(playlistId, maxItems = 150) {
+export async function fetchYouTubePlaylistPublic(playlistId, maxItems = 150, options = {}) {
   const res = await fetch(`https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}`, {
     headers: PUBLIC_HEADERS,
   });
@@ -610,6 +612,8 @@ export async function fetchYouTubePlaylistPublic(playlistId, maxItems = 150) {
         channelTitle,
         durationSec: parseClockDuration(durText),
         artwork,
+        hookOffsets: options.trackOffsets?.[videoId] || null,
+        categoryConfig: options,
       })
     );
   };
@@ -733,12 +737,19 @@ export async function fetchSingleYouTubePublic(videoId) {
   const url = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`;
   const res = await fetch(url);
   if (!res.ok) {
-    return makeTrack({ videoId, rawTitle: `YouTube Track (${videoId})`, channelTitle: 'YouTube', durationSec: 210 });
+    const err = new Error('YouTube video not found or unavailable.');
+    err.status = res.status === 404 || res.status === 400 ? 404 : 502;
+    throw err;
   }
   const info = await res.json();
+  if (!info?.title) {
+    const err = new Error('YouTube video metadata unavailable.');
+    err.status = 404;
+    throw err;
+  }
   return makeTrack({
     videoId,
-    rawTitle: info.title || `YouTube Track (${videoId})`,
+    rawTitle: info.title,
     channelTitle: info.author_name || 'YouTube',
     durationSec: 210,
     artwork: info.thumbnail_url,
